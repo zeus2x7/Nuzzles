@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:" />
+  <title>Nuzzles</title>
+  <link rel="stylesheet" href="pet.css" />
+</head>
+<body class="s-idle pet-bat">
+  <div id="toast" class="toast" hidden></div>
+  <div id="card" class="card">
+    <header>
+      <span class="dot"></span>
+      <span id="folder">claude</span>
+      <span id="name" hidden></span>
+      <span id="agent" class="chip agent" hidden></span>
+      <span id="mode" class="chip" hidden></span>
+      <span id="host" class="chip host" hidden></span>
+      <span class="spacer"></span>
+    </header>
+    <div class="btns">
+      <button id="btn-mini" class="btn" title="Collapse to a mini pet">&#8211;</button>
+      <button id="btn-hide" class="btn" title="Hide until this session needs you">&times;</button>
+    </div>
+
+    <main>
+      <div class="bat-wrap">
+        <svg id="bat" viewBox="0 0 200 170" aria-hidden="true">
+          <defs>
+            <radialGradient id="g-body" cx="42%" cy="32%" r="75%">
+              <stop offset="0" stop-color="#8f7be0" />
+              <stop offset="1" stop-color="#4a3b8e" />
+            </radialGradient>
+            <linearGradient id="g-wing" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#5a48a8" />
+              <stop offset="1" stop-color="#33296a" />
+            </linearGradient>
+            <radialGradient id="g-owl" cx="42%" cy="32%" r="75%">
+              <stop offset="0" stop-color="#dba46d" />
+              <stop offset="1" stop-color="#8a5530" />
+            </radialGradient>
+            <linearGradient id="g-owlwing" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#a8703f" />
+              <stop offset="1" stop-color="#6b3f22" />
+            </linearGradient>
+            <radialGradient id="g-cat" cx="42%" cy="32%" r="75%">
+              <stop offset="0" stop-color="#ffc98f" />
+              <stop offset="1" stop-color="#e0843a" />
+            </radialGradient>
+            <radialGradient id="g-ghost" cx="40%" cy="28%" r="80%">
+              <stop offset="0" stop-color="#ffffff" />
+              <stop offset="1" stop-color="#d6ccff" />
+            </radialGradient>
+            <radialGradient id="g-cateye" cx="45%" cy="40%" r="65%">
+              <stop offset="0" stop-color="#d7f27a" />
+              <stop offset="1" stop-color="#6aa83a" />
+            </radialGradient>
+            <radialGradient id="g-pupeye" cx="40%" cy="35%" r="70%">
+              <stop offset="0" stop-color="#7a4a2a" />
+              <stop offset="1" stop-color="#2e1a0f" />
+            </radialGradient>
+            <linearGradient id="g-ear" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#f3dcb0" />
+              <stop offset="1" stop-color="#e2bb7e" />
+            </linearGradient>
+            <radialGradient id="g-puppy" cx="42%" cy="30%" r="78%">
+              <stop offset="0" stop-color="#fffefa" />
+              <stop offset="1" stop-color="#efe2c8" />
+            </radialGradient>
+          </defs>
+
+          <!-- Five pets share one skeleton: the face, props and animations are
+               common, and .for-<pet> parts are shown for the chosen pet only. -->
+
+          <!-- branch the bat hangs from when idle -->
+          <g class="branch">
+          <path d="M14,30 Q100,20 186,31" stroke="#7a5a43" stroke-width="5" stroke-linecap="round" fill="none" />
+          <path d="M146,28 q9,-11 20,-9" stroke="#7a5a43" stroke-width="3" stroke-linecap="round" fill="none" />
+          <ellipse cx="168" cy="17" rx="7" ry="3.4" fill="#6ee7a8" transform="rotate(-24 168 17)" />
+          <ellipse cx="40" cy="24" rx="6" ry="3" fill="#5fd39a" transform="rotate(18 40 24)" />
+          </g>
+          <!-- the owl's perch, and a cushion for the cat and puppy (idle) -->
+          <g class="perch">
+            <path d="M24,140 Q100,134 178,141" stroke="#7a5a43" stroke-width="5.5" stroke-linecap="round" fill="none" />
+            <path d="M150,138 q8,8 19,7" stroke="#7a5a43" stroke-width="3" stroke-linecap="round" fill="none" />
+            <ellipse cx="172" cy="146" rx="6.5" ry="3.2" fill="#6ee7a8" transform="rotate(20 172 146)" />
+            <ellipse cx="36" cy="134" rx="6" ry="3" fill="#5fd39a" transform="rotate(-16 36 134)" />
+          </g>
+          <g class="cushion">
+            <ellipse cx="100" cy="142" rx="50" ry="11" fill="#5b4bb5" />
+            <ellipse cx="100" cy="139" rx="46" ry="8" fill="#7c6cd6" />
+            <path d="M62,139 Q100,146 138,139" stroke="#a99af2" stroke-width="1.4" fill="none" stroke-dasharray="3 4" opacity=".7" />
+          </g>
+          <ellipse class="for-ghost ghost-shadow" cx="100" cy="156" rx="24" ry="4" fill="#000" opacity=".2" />
+
+          <g class="bat-swing"><g class="bat-hop"><g class="bat-all"><g class="bat-bob">
+
+            <!-- tails (behind everything) -->
+            <g class="tail for-cat">
+              <path d="M118,136 Q148,140 152,117 Q155,99 145,93" stroke="#b9581c" stroke-width="10" stroke-linecap="round" fill="none" />
+              <path d="M118,136 Q148,140 152,117 Q155,99 145,93" stroke="#f29d52" stroke-width="7.4" stroke-linecap="round" fill="none" />
+              <path d="M151,102 l-6.5,.5 M153,112 l-6.5,-.5 M149,124 l-5.5,-3 M139,133 l-3,-5" stroke="#c0601f" stroke-width="2.4" stroke-linecap="round" />
+            </g>
+            <g class="tail for-puppy">
+              <path d="M118,134 Q141,134 148,113" stroke="#dcc7a3" stroke-width="11" stroke-linecap="round" fill="none" />
+              <path d="M118,134 Q141,134 148,113" stroke="#fffaf1" stroke-width="8" stroke-linecap="round" fill="none" />
+            </g>
+
+            <!-- bat wings (behind the body) -->
+            <g class="wing wing-l">
+              <g class="for-bat">
+                <path class="wing-skin" d="M78,78 Q48,42 10,46 Q20,64 15,84 Q27,80 35,93 Q46,90 55,102 Q66,98 80,104 Z" />
+                <path class="wing-bone" d="M76,84 L13,48 M76,88 L16,82 M76,92 L35,92 M76,96 L55,100" />
+              </g>
+            </g>
+            <g class="wing wing-r">
+              <g class="for-bat" transform="translate(200 0) scale(-1 1)">
+                <path class="wing-skin" d="M78,78 Q48,42 10,46 Q20,64 15,84 Q27,80 35,93 Q46,90 55,102 Q66,98 80,104 Z" />
+                <path class="wing-bone" d="M76,84 L13,48 M76,88 L16,82 M76,92 L35,92 M76,96 L55,100" />
+              </g>
+            </g>
+
+            <!-- bodies -->
+            <g class="body">
+              <g class="for-bat">
+                <path d="M75,80 L69,45 L95,69 Z" fill="url(#g-body)" />
+                <path d="M125,80 L131,45 L105,69 Z" fill="url(#g-body)" />
+                <path d="M77,73 L73,54 L88,68 Z" fill="#f9a8d4" opacity=".85" />
+                <path d="M123,73 L127,54 L112,68 Z" fill="#f9a8d4" opacity=".85" />
+                <ellipse cx="100" cy="99" rx="36" ry="34" fill="url(#g-body)" />
+                <path d="M94,67 q3,-9 6,-2 q3,-8 6,2" fill="#8f7be0" />
+                <ellipse cx="100" cy="117" rx="19" ry="13" fill="#b4a6f0" opacity=".35" />
+                <ellipse cx="91" cy="132" rx="5" ry="3.4" fill="#2c2360" />
+                <ellipse cx="109" cy="132" rx="5" ry="3.4" fill="#2c2360" />
+              </g>
+              <g class="for-owl">
+                <path d="M75,78 Q66,60 63,44 Q79,52 92,68 Z" fill="url(#g-owl)" />
+                <path d="M125,78 Q134,60 137,44 Q121,52 108,68 Z" fill="url(#g-owl)" />
+                <ellipse cx="100" cy="100" rx="37" ry="35" fill="url(#g-owl)" />
+                <ellipse cx="100" cy="120" rx="21" ry="14" fill="#f6e2bf" opacity=".5" />
+                <path d="M89,114 l3,3 l3,-3 M105,114 l3,3 l3,-3 M97,121 l3,3 l3,-3 M89,126 l3,3 l3,-3 M105,126 l3,3 l3,-3" stroke="#8a5530" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity=".55" />
+                <circle cx="87" cy="94" r="13" fill="#f6e2bf" />
+                <circle cx="113" cy="94" r="13" fill="#f6e2bf" />
+              </g>
+              <g class="for-cat">
+                <!-- sitting ginger tabby: haunches, body, white chest, then the head -->
+                <ellipse cx="78" cy="133" rx="11" ry="8" fill="#e58a3e" />
+                <ellipse cx="122" cy="133" rx="11" ry="8" fill="#e58a3e" />
+                <path d="M74,131 q3,-5 8,-5 M126,131 q-3,-5 -8,-5" stroke="#c0601f" stroke-width="2" fill="none" stroke-linecap="round" opacity=".6" />
+                <ellipse cx="100" cy="126" rx="24" ry="15" fill="url(#g-cat)" />
+                <path d="M87,116 Q100,126 113,116 Q116,131 100,139 Q84,131 87,116 Z" fill="#fff6ec" />
+                <path d="M71,80 Q67,57 73,44 Q87,51 95,65 Z" fill="url(#g-cat)" />
+                <path d="M129,80 Q133,57 127,44 Q113,51 105,65 Z" fill="url(#g-cat)" />
+                <path d="M76,73 Q74,60 77,53 Q85,58 89,65 Z" fill="#f7a6c4" />
+                <path d="M124,73 Q126,60 123,53 Q115,58 111,65 Z" fill="#f7a6c4" />
+                <path d="M78,68 l4,-7 M81,70 l5,-5.5 M122,68 l-4,-7 M119,70 l-5,-5.5" stroke="#fff" stroke-width="1.1" stroke-linecap="round" opacity=".8" />
+                <path d="M70,88 Q68,68 86,66 Q100,62 114,66 Q132,68 130,88 Q136,99 131,107 Q135,111 128,114 Q118,124 100,124 Q82,124 72,114 Q65,111 69,107 Q64,99 70,88 Z" fill="url(#g-cat)" />
+                <path d="M100,65 v8 M93,66.5 l1.6,6.5 M107,66.5 l-1.6,6.5 M88,69 l2.4,5 M112,69 l-2.4,5" stroke="#c0601f" stroke-width="2.2" stroke-linecap="round" opacity=".75" />
+                <path d="M66,97 q5,-1 8,1 M67,103 q4,0 7,2 M134,97 q-5,-1 -8,1 M133,103 q-4,0 -7,2" stroke="#c0601f" stroke-width="2" fill="none" stroke-linecap="round" opacity=".65" />
+                <ellipse cx="95" cy="109.5" rx="6" ry="4.6" fill="#fff6ec" />
+                <ellipse cx="105" cy="109.5" rx="6" ry="4.6" fill="#fff6ec" />
+                <ellipse cx="100" cy="115" rx="4.6" ry="3" fill="#fff6ec" />
+                <path d="M92,109 h.01 M95,111 h.01 M92,112 h.01 M108,109 h.01 M105,111 h.01 M108,112 h.01" stroke="#d9a777" stroke-width="1.2" stroke-linecap="round" />
+              </g>
+              <g class="for-ghost">
+                <path d="M63,102 C63,56 137,56 137,102 L137,134 Q131,127 124.5,134 Q118,141 112,134 Q106,127 100,134 Q94,141 88,134 Q82,127 75.5,134 Q69,141 63,134 Z" fill="url(#g-ghost)" />
+                <ellipse cx="82" cy="77" rx="8" ry="4.5" fill="#fff" opacity=".85" transform="rotate(-35 82 77)" />
+              </g>
+              <g class="for-puppy">
+                <!-- chubby white Lab puppy: haunches, body, chest, big head, floppy ears -->
+                <ellipse cx="77" cy="133" rx="12" ry="8.5" fill="#f3e8d4" stroke="#e2d0ad" stroke-width="1" />
+                <ellipse cx="123" cy="133" rx="12" ry="8.5" fill="#f3e8d4" stroke="#e2d0ad" stroke-width="1" />
+                <ellipse cx="100" cy="127" rx="26" ry="15" fill="url(#g-puppy)" stroke="#e2d0ad" stroke-width="1" />
+                <ellipse cx="100" cy="129" rx="13" ry="9" fill="#ffffff" opacity=".7" />
+                <path d="M68,92 Q68,64 100,64 Q132,64 132,92 Q132,116 116,121 Q100,126 84,121 Q68,116 68,92 Z" fill="url(#g-puppy)" stroke="#e2d0ad" stroke-width="1" />
+                <path d="M96,72 Q100,75.5 104,72" stroke="#e3cfa8" stroke-width="1.4" fill="none" stroke-linecap="round" />
+                <ellipse cx="100" cy="109" rx="14.5" ry="10.5" fill="#fffefb" />
+                <path d="M88,114 Q100,121 112,114" stroke="#eadbbd" stroke-width="1.2" fill="none" stroke-linecap="round" />
+                <path class="ear" d="M74,67 Q59,65 57,82 Q55,99 63,109 Q71,108 73.5,99 Q75.5,86 81,71 Z" fill="url(#g-ear)" />
+                <path class="ear ear-r" d="M126,67 Q141,65 143,82 Q145,99 137,109 Q129,108 126.5,99 Q124.5,86 119,71 Z" fill="url(#g-ear)" />
+              </g>
+            </g>
+
+            <!-- arms, paws and folded wings (in front of the body) -->
+            <g class="wing wing-l front">
+              <g class="for-owl">
+              <path d="M71,92 Q55,97 53,116 Q54,128 63,132 Q72,127 77,119 Q80,104 71,92 Z" fill="url(#g-owlwing)" stroke="#f1d3a6" stroke-opacity=".35" stroke-width="1.2" />
+              <path d="M69,100 Q60,108 59,122 M74,106 Q67,114 66,127" stroke="#f6e2bf" stroke-width="1.3" fill="none" stroke-linecap="round" opacity=".45" />
+              </g>
+              <g class="for-cat">
+  <path d="M91,125 L90,136" stroke="#b9581c" stroke-width="10.4" stroke-linecap="round" />
+  <path d="M91,125 L90,136" stroke="#f29d52" stroke-width="7.8" stroke-linecap="round" />
+  <ellipse cx="90" cy="138" rx="5.6" ry="3.6" fill="#fff6ec" />
+  <path d="M88,139.5 v-2 M92,139.5 v-2" stroke="#e3c7a6" stroke-width="1" stroke-linecap="round" />
+</g>
+              <g class="for-puppy">
+  <path d="M91,124 L90,135" stroke="#dcc7a3" stroke-width="12.4" stroke-linecap="round" />
+  <path d="M91,124 L90,135" stroke="#fffaf1" stroke-width="9.8" stroke-linecap="round" />
+  <ellipse cx="90" cy="138" rx="7.4" ry="4.6" fill="#fffdf8" stroke="#dcc7a3" stroke-width="1" />
+  <path d="M87.4,140.6 v-2.6 M90,141 v-2.8 M92.6,140.6 v-2.6" stroke="#dcc7a3" stroke-width="1" stroke-linecap="round" />
+</g>
+              <g class="for-ghost">
+              <path d="M67,104 Q53,105 51,116 Q59,120 68,113 Z" fill="url(#g-ghost)" stroke="#c9bff5" stroke-width="1" />
+              </g>
+            </g>
+            <g class="wing wing-r front">
+              <g transform="translate(200 0) scale(-1 1)">
+                <g class="for-owl">
+                <path d="M71,92 Q55,97 53,116 Q54,128 63,132 Q72,127 77,119 Q80,104 71,92 Z" fill="url(#g-owlwing)" stroke="#f1d3a6" stroke-opacity=".35" stroke-width="1.2" />
+                <path d="M69,100 Q60,108 59,122 M74,106 Q67,114 66,127" stroke="#f6e2bf" stroke-width="1.3" fill="none" stroke-linecap="round" opacity=".45" />
+                </g>
+                <g class="for-cat">
+  <path d="M91,125 L90,136" stroke="#b9581c" stroke-width="10.4" stroke-linecap="round" />
+  <path d="M91,125 L90,136" stroke="#f29d52" stroke-width="7.8" stroke-linecap="round" />
+  <ellipse cx="90" cy="138" rx="5.6" ry="3.6" fill="#fff6ec" />
+  <path d="M88,139.5 v-2 M92,139.5 v-2" stroke="#e3c7a6" stroke-width="1" stroke-linecap="round" />
+</g>
+                <g class="for-puppy">
+  <path d="M91,124 L90,135" stroke="#dcc7a3" stroke-width="12.4" stroke-linecap="round" />
+  <path d="M91,124 L90,135" stroke="#fffaf1" stroke-width="9.8" stroke-linecap="round" />
+  <ellipse cx="90" cy="138" rx="7.4" ry="4.6" fill="#fffdf8" stroke="#dcc7a3" stroke-width="1" />
+  <path d="M87.4,140.6 v-2.6 M90,141 v-2.8 M92.6,140.6 v-2.6" stroke="#dcc7a3" stroke-width="1" stroke-linecap="round" />
+</g>
+                <g class="for-ghost">
+                <path d="M67,104 Q53,105 51,116 Q59,120 68,113 Z" fill="url(#g-ghost)" stroke="#c9bff5" stroke-width="1" />
+                </g>
+              </g>
+            </g>
+
+            <!-- face -->
+            <g class="face">
+              <g class="eyes eyes-open">
+                <g class="for-bat for-owl for-ghost">
+              <ellipse cx="87" cy="94" rx="8.6" ry="10" fill="#fff" />
+              <ellipse cx="113" cy="94" rx="8.6" ry="10" fill="#fff" />
+              <g class="pupils">
+              <circle cx="88.4" cy="96" r="5.4" fill="#1b1530" />
+              <circle cx="114.4" cy="96" r="5.4" fill="#1b1530" />
+              <circle cx="90.6" cy="93" r="2" fill="#fff" />
+              <circle cx="116.6" cy="93" r="2" fill="#fff" />
+              <circle cx="86.8" cy="98.6" r=".9" fill="#fff" opacity=".8" />
+              <circle cx="112.8" cy="98.6" r=".9" fill="#fff" opacity=".8" />
+              </g>
+                </g>
+                <g class="for-cat">
+                  <ellipse cx="87" cy="94" rx="8" ry="7.8" fill="url(#g-cateye)" stroke="#3a2412" stroke-width="1.3" />
+                  <ellipse cx="113" cy="94" rx="8" ry="7.8" fill="url(#g-cateye)" stroke="#3a2412" stroke-width="1.3" />
+                  <g class="pupils">
+                    <ellipse cx="87.6" cy="94.4" rx="3.6" ry="6" fill="#150d08" />
+                    <ellipse cx="113.6" cy="94.4" rx="3.6" ry="6" fill="#150d08" />
+                    <circle cx="90" cy="91.2" r="2.2" fill="#fff" />
+                    <circle cx="116" cy="91.2" r="2.2" fill="#fff" />
+                    <circle cx="86.2" cy="97.4" r=".8" fill="#fff" opacity=".8" />
+                    <circle cx="112.2" cy="97.4" r=".8" fill="#fff" opacity=".8" />
+                  </g>
+                </g>
+                <g class="for-puppy">
+                  <circle cx="87" cy="94" r="6.6" fill="url(#g-pupeye)" />
+                  <circle cx="113" cy="94" r="6.6" fill="url(#g-pupeye)" />
+                  <g class="pupils">
+                    <circle cx="87.4" cy="94.4" r="4.2" fill="#160c07" />
+                    <circle cx="113.4" cy="94.4" r="4.2" fill="#160c07" />
+                    <circle cx="89.6" cy="91.8" r="2.1" fill="#fff" />
+                    <circle cx="115.6" cy="91.8" r="2.1" fill="#fff" />
+                    <circle cx="85.6" cy="96.8" r=".9" fill="#fff" opacity=".8" />
+                    <circle cx="111.6" cy="96.8" r=".9" fill="#fff" opacity=".8" />
+                  </g>
+                </g>
+              </g>
+              <g class="eyes eyes-happy" stroke="#1b1530" stroke-width="3.2" fill="none" stroke-linecap="round">
+              <path d="M80,97 Q87,86 94,97" />
+              <path d="M106,97 Q113,86 120,97" />
+              </g>
+              <g class="eyes eyes-sleep" stroke="#1b1530" stroke-width="2.8" fill="none" stroke-linecap="round">
+              <path d="M80,94 Q87,100 94,94" />
+              <path d="M106,94 Q113,100 120,94" />
+              </g>
+              <g class="eyes eyes-dizzy" stroke="#1b1530" stroke-width="2.8" fill="none" stroke-linecap="round">
+              <path d="M82,89 L92,99 M92,89 L82,99" />
+              <path d="M108,89 L118,99 M118,89 L108,99" />
+              </g>
+              <g class="cheeks">
+              <ellipse cx="77" cy="106" rx="5.6" ry="3.3" fill="#f472b6" opacity=".6" />
+              <ellipse cx="123" cy="106" rx="5.6" ry="3.3" fill="#f472b6" opacity=".6" />
+              </g>
+              <g class="for-cat">
+                <path d="M89,108 Q74,103 58,103 M89,110.5 Q74,110 57,112 M90,113 Q76,116 61,120 M111,108 Q126,103 142,103 M111,110.5 Q126,110 143,112 M110,113 Q124,116 139,120" stroke="#fff" stroke-width=".9" fill="none" stroke-linecap="round" opacity=".8" />
+                <path d="M96.6,103.4 Q100,102.2 103.4,103.4 Q103,105.6 100,107 Q97,105.6 96.6,103.4 Z" fill="#f28bb0" stroke="#c2577f" stroke-width=".7" stroke-linejoin="round" />
+              </g>
+              <g class="for-puppy">
+                <path d="M93.8,101.2 Q100,98 106.2,101.2 Q107,105 100,107.8 Q93,105 93.8,101.2 Z" fill="#231a22" />
+                <ellipse cx="97.6" cy="101.2" rx="2.2" ry="1" fill="#fff" opacity=".65" transform="rotate(-12 97.6 101.2)" />
+                <path d="M97.2,104.6 q1,.8 1.8,0 M101,104.6 q1,.8 1.8,0" stroke="#000" stroke-width=".8" fill="none" opacity=".6" />
+              </g>
+              <path class="for-owl" d="M87,132 v5 M91,133 v5 M95,132 v5 M105,132 v5 M109,133 v5 M113,132 v5" stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round" />
+              <g class="mouth-w">
+                <g class="for-bat">
+                  <path d="M93.5,107 Q96.8,110.8 100,107 Q103.2,110.8 106.5,107" stroke="#1b1530" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M96.2,108.7 L97.4,112.4 L98.7,109.4 Z" fill="#fff" />
+                  <path d="M101.3,109.4 L102.6,112.4 L103.8,108.7 Z" fill="#fff" />
+                </g>
+                <path class="for-owl" d="M95.5,100 Q100,97.5 104.5,100 L100,110 Z" fill="#f59e0b" stroke="#b45309" stroke-width=".9" stroke-linejoin="round" />
+                <path class="for-cat" d="M100,107 v1.6 M94.5,108.6 Q97.3,111.8 100,108.6 Q102.7,111.8 105.5,108.6" stroke="#5a2a12" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+                <path class="for-ghost" d="M95,108 Q100,113 105,108" stroke="#1b1530" stroke-width="1.9" fill="none" stroke-linecap="round" />
+                <g class="for-puppy">
+                  <path class="tongue" d="M97.4,111.4 Q100,120 102.6,111.4 Z" fill="#fb7185" />
+                  <path d="M100,108 v2.4 M94.6,110 Q97.3,113.4 100,110.4 Q102.7,113.4 105.4,110" stroke="#2a2030" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+                </g>
+              </g>
+              <g class="mouth-o">
+                <g class="for-bat for-ghost">
+                  <ellipse cx="100" cy="109.5" rx="3" ry="3.6" fill="#1b1530" />
+                  <ellipse cx="100" cy="111" rx="1.6" ry="1.2" fill="#f472b6" />
+                </g>
+                <g class="for-cat for-puppy">
+                  <ellipse cx="100" cy="112.2" rx="2.8" ry="3.3" fill="#2a1a24" />
+                  <ellipse cx="100" cy="113.6" rx="1.5" ry="1.1" fill="#f472b6" />
+                </g>
+                <g class="for-owl">
+                  <path d="M95.5,100 Q100,97.5 104.5,100 L100,105.5 Z" fill="#f59e0b" stroke="#b45309" stroke-width=".9" stroke-linejoin="round" />
+                  <path d="M97,108 L103,108 L100,112.5 Z" fill="#f59e0b" stroke="#b45309" stroke-width=".9" stroke-linejoin="round" />
+                </g>
+              </g>
+              <!-- struggling: worried brows + a sweat drop -->
+              <g class="brows" stroke="#1b1530" stroke-width="2.4" stroke-linecap="round" fill="none">
+              <path d="M80,81 L92,76.5" />
+              <path d="M120,81 L108,76.5" />
+              </g>
+              <path class="sweat" d="M131,67 C133,72 136,75 136,78.5 A5,5 0 0 1 126,78.5 C126,75 129,72 131,67 Z" fill="#7dd3fc" stroke="#e0f2fe" stroke-width=".8" />
+            </g>
+
+            <!-- props, one set per status -->
+            <g class="prop prop-working">
+            <path class="speed" d="M14,92 h18 M8,106 h22 M16,120 h14" stroke="#c4b5fd" stroke-width="3" stroke-linecap="round" />
+            <text class="code" x="150" y="62">{ }</text>
+            </g>
+            <g class="prop prop-question">
+            <text class="qmark" x="150" y="62">?</text>
+            </g>
+            <g class="prop prop-plan">
+            <g class="scroll">
+            <rect x="74" y="111" width="52" height="29" rx="3" fill="#fef3c7" stroke="#d6a540" stroke-width="1.4" />
+            <rect x="70" y="107" width="60" height="7" rx="3.5" fill="#f5c451" />
+            <rect x="70" y="137" width="60" height="7" rx="3.5" fill="#f5c451" />
+            <path d="M82,120 h30 M82,125.5 h24 M82,131 h27" stroke="#9a6a1c" stroke-width="1.7" stroke-linecap="round" opacity=".7" />
+            <path d="M114,121 l2,2 l4,-4" stroke="#16a34a" stroke-width="1.8" fill="none" stroke-linecap="round" />
+            </g>
+            </g>
+            <g class="prop prop-permission">
+            <g class="key">
+            <circle cx="160" cy="40" r="8.5" fill="none" stroke="#fbbf24" stroke-width="4.5" />
+            <path d="M160,49 v22 M160,61 h7 M160,68 h5" stroke="#fbbf24" stroke-width="4.5" stroke-linecap="round" />
+            </g>
+            </g>
+            <g class="prop prop-done">
+            <g transform="translate(34 52)"><path class="spark" d="M0,-8 Q1.4,-1.4 8,0 Q1.4,1.4 0,8 Q-1.4,1.4 -8,0 Q-1.4,-1.4 0,-8Z" fill="#fde68a" /></g>
+            <g transform="translate(164 44)"><path class="spark s2" d="M0,-10 Q1.8,-1.8 10,0 Q1.8,1.8 0,10 Q-1.8,1.8 -10,0 Q-1.8,-1.8 0,-10Z" fill="#86efac" /></g>
+            <g transform="translate(160 128)"><path class="spark s3" d="M0,-6 Q1,-1 6,0 Q1,1 0,6 Q-1,1 -6,0 Q-1,-1 0,-6Z" fill="#f9a8d4" /></g>
+            <g transform="translate(42 126)"><path class="spark s4" d="M0,-5 Q1,-1 5,0 Q1,1 0,5 Q-1,1 -5,0 Q-1,-1 0,-5Z" fill="#c4b5fd" /></g>
+            </g>
+            <g class="prop prop-limit">
+            <g class="hourglass">
+            <path d="M148,32 h20 M148,68 h20" stroke="#fdba74" stroke-width="3.2" stroke-linecap="round" />
+            <path d="M151,34 L165,34 L158,50 L165,66 L151,66 L158,50 Z" fill="#fff7ed22" stroke="#fdba74" stroke-width="1.8" stroke-linejoin="round" />
+            <path class="sand-top" d="M153.5,37 L162.5,37 L158,46 Z" fill="#fb923c" />
+            <path class="sand-bot" d="M152.5,64 L163.5,64 L158,57 Z" fill="#fb923c" />
+            </g>
+            </g>
+            <g class="prop prop-stopwatch">
+            <rect x="35" y="25" width="6" height="5" rx="1.2" fill="#e2e8f0" />
+            <circle cx="38" cy="44" r="12.5" fill="#211c3d" stroke="#e2e8f0" stroke-width="2.6" />
+            <path class="hand" d="M38,44 L38,35" stroke="#fbbf24" stroke-width="2.4" stroke-linecap="round" />
+            <circle cx="38" cy="44" r="1.8" fill="#e2e8f0" />
+            </g>
+            <g class="prop prop-error">
+            <g class="orbit">
+            <g transform="translate(78 58)"><path d="M0,-5 Q1,-1 5,0 Q1,1 0,5 Q-1,1 -5,0 Q-1,-1 0,-5Z" fill="#fde68a" /></g>
+            <g transform="translate(122 58)"><path d="M0,-5 Q1,-1 5,0 Q1,1 0,5 Q-1,1 -5,0 Q-1,-1 0,-5Z" fill="#fca5a5" /></g>
+            <g transform="translate(100 46)"><path d="M0,-5 Q1,-1 5,0 Q1,1 0,5 Q-1,1 -5,0 Q-1,-1 0,-5Z" fill="#fde68a" /></g>
+            </g>
+            </g>
+
+          </g></g></g></g>
+
+          <!-- helpers (subagents) circling the big pet -->
+          <g class="helpers">
+            <g class="orbit-a o1"><g transform="translate(100 27)"><use class="for-bat" href="#baby-bat" /><use class="for-owl" href="#baby-owl" /><use class="for-cat" href="#baby-cat" /><use class="for-ghost" href="#baby-ghost" /><use class="for-puppy" href="#baby-puppy" /></g></g>
+            <g class="orbit-a o2"><g transform="translate(100 27)"><use class="for-bat" href="#baby-bat" /><use class="for-owl" href="#baby-owl" /><use class="for-cat" href="#baby-cat" /><use class="for-ghost" href="#baby-ghost" /><use class="for-puppy" href="#baby-puppy" /></g></g>
+            <g class="orbit-a o3"><g transform="translate(100 27)"><use class="for-bat" href="#baby-bat" /><use class="for-owl" href="#baby-owl" /><use class="for-cat" href="#baby-cat" /><use class="for-ghost" href="#baby-ghost" /><use class="for-puppy" href="#baby-puppy" /></g></g>
+          </g>
+          <defs>
+            <g id="baby-bat">
+            <path class="bw" d="M-2,-1 Q-9,-9 -16,-5 Q-12,-2 -13,2 Q-9,0 -7,3 Q-4.5,1 -2,3 Z" fill="#6b58c0" />
+            <g transform="scale(-1 1)"><path class="bw" d="M-2,-1 Q-9,-9 -16,-5 Q-12,-2 -13,2 Q-9,0 -7,3 Q-4.5,1 -2,3 Z" fill="#6b58c0" /></g>
+            <path d="M-4.5,-3 L-5,-9.5 L-1,-5.5 Z M4.5,-3 L5,-9.5 L1,-5.5 Z" fill="#9d8cf0" />
+            <circle r="6" fill="#9d8cf0" />
+            <circle cx="-2.2" cy="-.6" r="1.6" fill="#fff" /><circle cx="2.2" cy="-.6" r="1.6" fill="#fff" />
+            <circle cx="-2" cy="-.3" r=".8" fill="#1b1530" /><circle cx="2.4" cy="-.3" r=".8" fill="#1b1530" />
+            </g>
+            <g id="baby-owl">
+              <path d="M-5.5,-3 L-6.5,-10 L-1.5,-5.5 Z M5.5,-3 L6.5,-10 L1.5,-5.5 Z" fill="#c48a55" />
+              <path d="M-5,-1 Q-11,2 -9,8 Q-5,6 -4,3 Z M5,-1 Q11,2 9,8 Q5,6 4,3 Z" fill="#8a5530" />
+              <circle r="6.5" fill="#c48a55" />
+              <circle cx="-2.6" cy="-1" r="2.7" fill="#f6e2bf" /><circle cx="2.6" cy="-1" r="2.7" fill="#f6e2bf" />
+              <circle cx="-2.4" cy="-.8" r="1.1" fill="#1b1530" /><circle cx="2.8" cy="-.8" r="1.1" fill="#1b1530" />
+              <path d="M-1,1.2 L1,1.2 L0,3.4 Z" fill="#f59e0b" />
+            </g>
+            <g id="baby-cat">
+              <path d="M3,4 Q11,5 10,-3" stroke="#e48a3d" stroke-width="2.2" fill="none" stroke-linecap="round" />
+              <path d="M-5.5,-2 L-5,-10 L-1,-5.5 Z M5.5,-2 L5,-10 L1,-5.5 Z" fill="#f4a25a" />
+              <circle r="6" fill="#f4a25a" />
+              <circle cx="-2.2" cy="-.8" r="1.5" fill="#fff" /><circle cx="2.2" cy="-.8" r="1.5" fill="#fff" />
+              <circle cx="-2" cy="-.5" r=".8" fill="#1b1530" /><circle cx="2.4" cy="-.5" r=".8" fill="#1b1530" />
+              <path d="M-.8,1.4 L.8,1.4 L0,2.4 Z" fill="#f472b6" />
+            </g>
+            <g id="baby-ghost">
+              <path d="M-6,1 C-6,-9 6,-9 6,1 L6,6 Q4.5,4.5 3,6 Q1.5,7.5 0,6 Q-1.5,4.5 -3,6 Q-4.5,7.5 -6,6 Z" fill="#f4f1ff" />
+              <circle cx="-2.2" cy="-1" r="1.2" fill="#1b1530" /><circle cx="2.2" cy="-1" r="1.2" fill="#1b1530" />
+            </g>
+            <g id="baby-puppy">
+              <path d="M3,4 Q9,4 9,-2" stroke="#fffaf0" stroke-width="2.4" fill="none" stroke-linecap="round" />
+              <circle r="6" fill="#fffaf0" />
+              <path d="M-4.5,-4.5 Q-9,-4 -8.5,1 Q-8,4 -5.5,3.5 Q-4,1 -4,-2 Z M4.5,-4.5 Q9,-4 8.5,1 Q8,4 5.5,3.5 Q4,1 4,-2 Z" fill="#f2d7a6" />
+              <circle cx="-2.2" cy="-1" r="1.1" fill="#1b1530" /><circle cx="2.2" cy="-1" r="1.1" fill="#1b1530" />
+              <ellipse cx="0" cy="1.8" rx="1.4" ry="1" fill="#2a2030" />
+            </g>
+          </defs>
+
+          <!-- sleepy z's float outside the (upside-down) bat -->
+          <g class="zzz">
+          <text class="z z1" x="140" y="118">z</text>
+          <text class="z z2" x="152" y="98">z</text>
+          <text class="z z3" x="166" y="76">Z</text>
+          </g>
+        </svg>
+      </div>
+
+      <div class="text">
+        <div id="label">Hanging around</div>
+        <div id="detail"></div>
+        <div id="elapsed"></div>
+        <div id="extra"></div>
+      </div>
+    </main>
+
+    <footer id="foot">
+      <span id="branch" class="chip branch" hidden></span>
+      <span id="prompt"></span>
+    </footer>
+    <div id="grip" title="Drag to resize"></div>
+  </div>
+  <div id="badge" class="badge">z</div>
+
+  <script src="pet.js"></script>
+</body>
+</html>

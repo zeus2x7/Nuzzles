@@ -1,0 +1,28 @@
+{
+  "name": "nuzzles",
+  "version": "1.0.0",
+  "description": "Cute always-on-top pets that show what each of your Claude Code and Codex sessions is doing",
+  "main": "app/main.js",
+  "license": "Apache-2.0",
+  "private": true,
+  "scripts": {
+    "start": "node bin/start.js",
+    "start:bg": "node bin/start.js --detach",
+    "install-hooks": "node install.js",
+    "install-remote": "node install.js --remote",
+    "uninstall-hooks": "node install.js --uninstall",
+    "status": "node install.js --status",
+    "doctor": "node doctor.js",
+    "autostart": "node install.js --autostart-only",
+    "no-autostart": "node install.js --no-autostart-only",
+    "demo": "node demo/demo.js",
+    "test": "node test/hook-sequence.test.js && node test/install.test.js && node test/doctor.test.js && node test/theme.test.js"
+  },
+  "dependencies": {
+    "electron": "^45.5.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "productName": "Nuzzles"
+}
