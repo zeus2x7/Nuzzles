@@ -835,4 +835,4 @@ Anthropic or OpenAI.
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE). Electron is MIT-licensed.
+[Creative Commons Attribution-NonCommercial 4.0 International](https://creativecommons.org/licenses/by-nc/4.0/) (CC BY-NC 4.0). See [LICENSE](LICENSE). You may share and adapt it with credit, but not for commercial purposes. Electron is MIT-licensed.

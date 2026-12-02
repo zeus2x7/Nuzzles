@@ -1,6 +1,6 @@
 /*
  * Nuzzles — Electron main process
- * Licensed under the Apache License, Version 2.0
+ * Licensed under CC BY-NC 4.0
  *
  * Polls ~/.nuzzles/sessions/*.json (written by hook/nuzzles-hook.js)
  * and keeps one small, frameless, always-on-top pet window per session.

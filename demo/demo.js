@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * Nuzzles — demo. Licensed under the Apache License, Version 2.0
+ * Nuzzles — demo. Licensed under CC BY-NC 4.0
  *
  * Fakes four Claude Code sessions, one Codex session and one AGY session by
  * feeding events through the real hook, so you can watch every state without

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * Nuzzles launcher. Licensed under the Apache License, Version 2.0
+ * Nuzzles launcher. Licensed under CC BY-NC 4.0
  *
  *   node bin/start.js            run in the foreground (Ctrl+C to quit)
  *   node bin/start.js --detach   run in the background

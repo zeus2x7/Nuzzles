@@ -1,4 +1,4 @@
-/* Nuzzles — renderer. Licensed under the Apache License, Version 2.0 */
+/* Nuzzles — renderer. Licensed under CC BY-NC 4.0 */
 'use strict';
 
 const $ = (id) => document.getElementById(id);

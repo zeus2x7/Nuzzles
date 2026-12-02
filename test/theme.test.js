@@ -1,4 +1,4 @@
-/* Nuzzles — system light/dark detection tests. Apache-2.0 */
+/* Nuzzles — system light/dark detection tests. CC BY-NC 4.0 */
 'use strict';
 
 const assert = require('assert');

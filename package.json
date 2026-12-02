@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "Cute always-on-top pets that show what each of your Claude Code, Codex and AGY sessions is doing",
   "main": "app/main.js",
-  "license": "Apache-2.0",
+  "license": "CC-BY-NC-4.0",
   "private": true,
   "scripts": {
     "start": "node bin/start.js",

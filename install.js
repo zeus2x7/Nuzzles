@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * Nuzzles — installer. Licensed under the Apache License, Version 2.0
+ * Nuzzles — installer. Licensed under CC BY-NC 4.0
  *
  *   node install.js                         add the hooks + start the pets at login
  *                                           (Claude Code, plus Codex if ~/.codex exists,

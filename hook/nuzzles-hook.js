@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
  * Nuzzles — hook for Claude Code, Codex and AGY (Antigravity)
- * Licensed under the Apache License, Version 2.0
+ * Licensed under CC BY-NC 4.0
  *
  * Claude Code, Codex (`--agent codex`), and AGY (`--agent agy`) call this for
  * every registered hook event and pipe the event JSON on stdin. We fold the
