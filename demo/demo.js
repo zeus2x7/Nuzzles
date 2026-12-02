@@ -2,12 +2,13 @@
 /*
  * Nuzzles — demo. Licensed under the Apache License, Version 2.0
  *
- * Fakes four Claude Code sessions and one Codex session by feeding events
- * through the real hook, so you can watch every state without spending
- * tokens. Each session loops through its own story:
+ * Fakes four Claude Code sessions, one Codex session and one AGY session by
+ * feeding events through the real hook, so you can watch every state without
+ * spending tokens. Each session loops through its own story:
  *
  *   zsh             permission → question → plan → done → idle
  *   zsh (Codex)     failing tests → patch → asks to push → done → Esc
+ *   zsh (AGY)       run_command → edit_file → ask_question → done → canceled
  *   api-server      sends out three helpers, one needs permission → done
  *   data-pipeline   tests keep failing (struggling) → rate-limited → auto-resumes → done
  *   notes           compacting → a long step → login expired → logged in again
@@ -25,6 +26,13 @@ const HOOK = path.join(__dirname, '..', 'hook', 'nuzzles-hook.js');
 const HOME = '/home/you/projects';
 
 function fire(s, ev) {
+  if (s.agy) {
+    execFileSync(process.execPath, [HOOK, '--agent', 'agy'], {
+      input: JSON.stringify({ conversationId: s.id, cwd: s.cwd, workspacePaths: [s.cwd], transcriptPath: '', modelName: 'auto', ...ev }),
+      env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: '' },
+    });
+    return;
+  }
   if (s.codex) {
     // Codex runs the same hook with --agent codex; it has no transcript titles
     execFileSync(process.execPath, [HOOK, '--agent', 'codex'], {
@@ -49,6 +57,21 @@ const patch = (file) => ({ input: `*** Begin Patch\n*** Update File: ${file}\n@@
 
 // Each step: [seconds to wait first, event]
 const stories = {
+  'agy-ui': [
+    [0, { hookEventName: 'PreInvocation', invocationNum: 1, lastUserInput: 'polish the sidebar animations' }],
+    [2, { hookEventName: 'PreToolUse', stepIdx: 1, toolCall: { id: 'a1', name: 'read_file', args: { Path: 'src/Sidebar.tsx' } } }],
+    [2, { hookEventName: 'PostToolUse', stepIdx: 1, toolCall: { id: 'a1', name: 'read_file', args: { Path: 'src/Sidebar.tsx' } } }],
+    [1, { hookEventName: 'PreToolUse', stepIdx: 2, toolCall: { id: 'a2', name: 'ask_question', args: { questions: [{ question: 'Use spring physics or ease-out?' }] } } }],
+    [5, { hookEventName: 'PostToolUse', stepIdx: 2, toolCall: { id: 'a2', name: 'ask_question', args: {} } }],
+    [1, { hookEventName: 'PreToolUse', stepIdx: 3, toolCall: { id: 'a3', name: 'edit_file', args: { Path: 'src/Sidebar.tsx' } } }],
+    [3, { hookEventName: 'PostToolUse', stepIdx: 3, toolCall: { id: 'a3', name: 'edit_file', args: { Path: 'src/Sidebar.tsx' } } }],
+    [1, { hookEventName: 'PreToolUse', stepIdx: 4, toolCall: { id: 'a4', name: 'run_command', args: { CommandLine: 'npm run build', toolSummary: 'Build bundle' } } }],
+    [3, { hookEventName: 'PostToolUse', stepIdx: 4, toolCall: { id: 'a4', name: 'run_command', args: { CommandLine: 'npm run build' } } }],
+    [1, { hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL' }],
+    [7, { hookEventName: 'PreInvocation', invocationNum: 1, lastUserInput: 'add keyboard shortcuts' }],
+    [3, { hookEventName: 'Stop', terminationReason: 'USER_CANCELED' }],
+    [6, null],
+  ],
   'codex-login': [
     [0, prompt('make the login tests pass')],
     [2, pre('Bash', sh('pytest -x tests/test_auth.py'))],
@@ -130,10 +153,10 @@ const NAMES = {
 };
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'nuzzles-demo-'));
 // Two sessions share the "zsh" folder: their names tell them apart.
-const FOLDERS = { 'shop-frontend': 'zsh', 'codex-login': 'zsh' };
+const FOLDERS = { 'shop-frontend': 'zsh', 'codex-login': 'zsh', 'agy-ui': 'zsh' };
 const sessions = Object.keys(stories).map((name) => {
-  const s = { name, id: `demo-${name}`, cwd: path.posix.join(HOME, FOLDERS[name] || name), codex: name.startsWith('codex-') };
-  if (!s.codex) {
+  const s = { name, id: `demo-${name}`, cwd: path.posix.join(HOME, FOLDERS[name] || name), codex: name.startsWith('codex-'), agy: name.startsWith('agy-') };
+  if (!s.codex && !s.agy) {
     s.transcript = path.join(TMP, `demo-${name}.jsonl`);
     fs.writeFileSync(s.transcript, JSON.stringify({ ...NAMES[name], sessionId: s.id }) + '\n');
   }
@@ -142,7 +165,7 @@ const sessions = Object.keys(stories).map((name) => {
 const sleep = (s) => new Promise(r => setTimeout(r, s * 1000));
 
 async function run(s, offset) {
-  fire(s, { hook_event_name: 'SessionStart', source: 'startup' });
+  fire(s, s.agy ? { hookEventName: 'SessionStart' } : { hook_event_name: 'SessionStart', source: 'startup' });
   await sleep(offset);
   for (;;) {
     for (const [delay, ev] of stories[s.name]) {
@@ -154,7 +177,7 @@ async function run(s, offset) {
 
 function endAll() {
   for (const s of sessions) {
-    try { fire(s, { hook_event_name: 'SessionEnd', reason: 'other' }); } catch (_) { /* ignore */ }
+    try { fire(s, s.agy ? { hookEventName: 'SessionEnd', reason: 'other' } : { hook_event_name: 'SessionEnd', reason: 'other' }); } catch (_) { /* ignore */ }
   }
   try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   console.log('\n🦇 Demo pets went home.');
