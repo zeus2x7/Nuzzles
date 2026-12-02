@@ -41,6 +41,7 @@ const PET_LABELS = {
     ended: ['Trotting home…'],
   },
 };
+const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', agy: 'AGY' };
 const PETS = ['bat', 'owl', 'cat', 'ghost', 'puppy'];
 const ERROR_LABELS = { auth: 'Login needed', billing: 'Billing issue', busy: 'Servers busy', output: 'Output too long' };
 const BADGE = { working: '…', question: '?', plan: '≡', permission: '!', done: '✓', idle: 'z', error: '×', limit: '‖', compacting: '~', ended: '·' };
@@ -207,8 +208,9 @@ function render(payload) {
   // Header: the folder ("zsh"), then the session's own name (your /rename,
   // Claude Code's title, or your first message). A fresh session that has no
   // name yet just shows its folder.
-  const agentName = state.agent === 'codex' ? 'Codex' : 'Claude Code';
-  const folder = state.project || (state.agent === 'codex' ? 'codex' : 'claude');
+  const agentKey = AGENT_NAMES[state.agent] ? state.agent : 'claude';
+  const agentName = AGENT_NAMES[agentKey];
+  const folder = state.project || agentKey;
   const name = state.title || folder;
   $('folder').textContent = folder;
   $('folder').title = state.cwd || '';
@@ -216,8 +218,9 @@ function render(payload) {
   $('name').textContent = state.title || '';
   $('name').title = state.title || '';
   body.classList.toggle('named', !!state.title);
-  $('agent').hidden = state.agent !== 'codex';
-  $('agent').textContent = 'Codex';
+  $('agent').hidden = agentKey === 'claude';
+  $('agent').textContent = agentName;
+  $('agent').dataset.agent = agentKey;
   const mode = MODES[state.permission_mode];
   $('mode').hidden = !mode;
   $('mode').textContent = mode || '';

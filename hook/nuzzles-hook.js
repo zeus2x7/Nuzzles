@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 /*
- * Nuzzles — hook for Claude Code and Codex
+ * Nuzzles — hook for Claude Code, Codex and AGY (Antigravity)
  * Licensed under the Apache License, Version 2.0
  *
- * Claude Code (and Codex, which runs it with `--agent codex`) calls this for
- * every registered hook event and pipes the event JSON on stdin. Both use the
- * same field names (session_id, cwd, prompt, tool_name, …). We fold the event
- * into a small per-session state file:
+ * Claude Code, Codex (`--agent codex`), and AGY (`--agent agy`) call this for
+ * every registered hook event and pipe the event JSON on stdin. We fold the
+ * event into a small per-session state file:
  *
  *   ~/.nuzzles/sessions/<session_id>.json
  *
@@ -15,13 +14,14 @@
  * through an SSH tunnel.
  *
  * Rules this script lives by:
- *   - never print to stdout (for UserPromptSubmit/SessionStart, stdout would
- *     be injected into the model's context). The one exception: Codex wants
- *     JSON from Stop/SubagentStop/Interrupt hooks, so those get "{}".
+ *   - never print to stdout for Claude Code (for UserPromptSubmit/SessionStart,
+ *     stdout would be injected into the model's context). Codex wants "{}" from
+ *     Stop/SubagentStop/Interrupt hooks, and AGY expects JSON on stdout (e.g.
+ *     {"decision":"allow"} for PreToolUse/Stop and "{}" otherwise).
  *   - never block, never fail: always exit 0, log errors to a file
  *   - stdlib only, so it starts fast
  *
- * Opt a session out entirely with:  NUZZLES=off claude ...   (or codex)
+ * Opt a session out entirely with:  NUZZLES=off claude ...   (or codex / agy)
  * (The project used to be called Nudgelings, and before that Claude Bats; the
  * old NUDGELINGS* and CLAUDE_BATS* variable names still work.)
  */
@@ -50,10 +50,11 @@ const AUTH_ERRORS = new Set(['authentication_failed', 'oauth_org_not_allowed', '
 const BILLING_ERRORS = new Set(['billing_error', 'account_on_hold']);
 const BUSY_ERRORS = new Set(['overloaded', 'server_error']);
 // Shell tools: Claude Code calls it Bash; Codex reports its shell / exec tools
-// under these names (and matches them as "Bash" in hook config).
-const SHELL_TOOLS = new Set(['Bash', 'PowerShell', 'shell', 'local_shell', 'exec_command', 'unified_exec', 'container.exec']);
-const AGENTS = new Set(['claude', 'codex']);
+// under these names; AGY calls it run_command.
+const SHELL_TOOLS = new Set(['Bash', 'PowerShell', 'shell', 'local_shell', 'exec_command', 'unified_exec', 'container.exec', 'run_command']);
+const AGENTS = new Set(['claude', 'codex', 'agy']);
 const JSON_REPLY_EVENTS = new Set(['Stop', 'SubagentStop', 'Interrupt']);
+const AGY_DECISION_EVENTS = new Set(['PreToolUse', 'Stop']);
 
 function logError(err) {
   try {
@@ -152,6 +153,35 @@ function transcriptTitles(file, sessionId) {
   return out;
 }
 
+// AGY writes JSONL transcripts with {"type":"PLANNER_RESPONSE","content":...}.
+// Read at most the tail 64 KB on Stop to grab the latest reply summary.
+const AGY_TAIL = 64 * 1024;
+function agyLastMessage(file) {
+  if (!file) return '';
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size;
+    if (!size) return '';
+    const start = Math.max(0, size - AGY_TAIL);
+    const len = size - start;
+    const buf = Buffer.alloc(len);
+    const n = fs.readSync(fd, buf, 0, len, start);
+    const lines = buf.toString('utf8', 0, n).split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i];
+      if (!line || !line.includes('PLANNER_RESPONSE')) continue;
+      let rec;
+      try { rec = JSON.parse(line); } catch (_) { continue; }
+      if (rec && rec.type === 'PLANNER_RESPONSE' && typeof rec.content === 'string' && rec.content.trim()) {
+        return rec.content;
+      }
+    }
+  } catch (_) { /* no transcript yet, or unreadable */ }
+  finally { if (fd !== undefined) { try { fs.closeSync(fd); } catch (_) { /* ignore */ } } }
+  return '';
+}
+
 function stripMarkdown(s) {
   return String(s || '')
     .replace(/```[\s\S]*?```/g, ' ')
@@ -187,9 +217,10 @@ function sleepMs(ms) {
   try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch (_) { /* ignore */ }
 }
 
-// Codex passes shell commands as an argv array: ["bash", "-lc", "npm test"].
+// Codex passes shell commands as an argv array: ["bash", "-lc", "npm test"];
+// AGY passes { CommandLine: "npm test" }.
 function shellCommand(i) {
-  let c = i.command != null ? i.command : i.cmd;
+  let c = i.command != null ? i.command : (i.cmd != null ? i.cmd : i.CommandLine);
   if (Array.isArray(c)) {
     const shellWrapped = c.length >= 3 && /(^|\/)(ba|z|da|fi)?sh$/.test(String(c[0])) && /^-\w*c$/.test(String(c[1]));
     c = (shellWrapped ? c.slice(2) : c).join(' ');
@@ -207,7 +238,7 @@ function patchFiles(i) {
 // Describe what a tool call is doing, in a few cute-but-useful words.
 function describeTool(name, input) {
   const i = input || {};
-  if (SHELL_TOOLS.has(name)) return `Running: ${clip(i.description || shellCommand(i), 160)}`;
+  if (SHELL_TOOLS.has(name)) return `Running: ${clip(i.description || i.toolSummary || shellCommand(i), 160)}`;
   switch (name) {
     case 'apply_patch':
       return `Editing ${patchFiles(i)}`;
@@ -215,26 +246,58 @@ function describeTool(name, input) {
       return 'Updating the plan';
     case 'spawn_agent':
       return `Sent a helper: ${clip(i.description || i.message || i.agent_type || 'subtask', 80)}`;
+    case 'invoke_subagent':
+      return `Sent a helper: ${clip(i.Role || i.TypeName || i.description || 'subtask', 80)}`;
+    case 'send_message':
+      return 'Messaging a helper';
+    case 'swarm':
+      return `Swarm: ${clip(i.action ? (i.name ? `${i.action} ${i.name}` : i.action) : 'managing', 80)}`;
+    case 'run_workflow':
+      return `Running workflow: ${clip(i.Description || 'script', 80)}`;
+    case 'schedule':
+      return i.CronExpression ? 'Scheduling a recurring job' : 'Setting a timer';
+    case 'command_status':
+      return 'Checking a running command';
+    case 'send_command_input':
+      return 'Sending input to a command';
+    case 'read_terminal':
+      return 'Reading terminal output';
     case 'view_image':
       return 'Looking at an image';
     case 'Read':
-      return `Reading ${base(i.file_path)}`;
+    case 'read_file':
+    case 'view_file':
+      return `Reading ${base(i.file_path || i.Path || i.AbsolutePath)}`;
+    case 'view_file_outline':
+    case 'view_code_item':
+      return `Inspecting ${base(i.AbsolutePath || i.File || i.Path)}`;
     case 'Edit':
     case 'MultiEdit':
-      return `Editing ${base(i.file_path)}`;
+    case 'edit_file':
+    case 'replace_file_content':
+    case 'multi_replace_file_content':
+      return `Editing ${base(i.file_path || i.Path || i.TargetFile)}`;
     case 'Write':
-      return `Writing ${base(i.file_path)}`;
+    case 'write_file':
+    case 'write_to_file':
+      return `Writing ${base(i.file_path || i.Path || i.TargetFile)}`;
     case 'NotebookEdit':
       return `Editing notebook ${base(i.notebook_path)}`;
     case 'Grep':
-      return `Searching for "${clip(i.pattern, 60)}"`;
+    case 'grep_search':
+      return `Searching for "${clip(i.pattern || i.Query, 60)}"`;
     case 'Glob':
-      return `Looking for ${clip(i.pattern, 60)}`;
+    case 'find_by_name':
+      return `Looking for ${clip(i.pattern || i.Pattern, 60)}`;
     case 'LS':
-      return `Peeking into ${base(i.path)}`;
+    case 'list_dir':
+      return `Peeking into ${base(i.path || i.DirectoryPath)}`;
     case 'WebFetch':
-      return `Reading ${clip(i.url, 80)}`;
+    case 'read_url_content':
+    case 'fetch_url':
+      return `Reading ${clip(i.url || i.Url, 80)}`;
     case 'WebSearch':
+    case 'search_web':
       return `Searching the web: ${clip(i.query, 80)}`;
     case 'Task':
     case 'Agent':
@@ -244,6 +307,7 @@ function describeTool(name, input) {
     case 'TaskUpdate':
       return 'Updating the to-do list';
     case 'AskUserQuestion':
+    case 'ask_question':
       return 'Asking you something';
     case 'ExitPlanMode':
       return 'Presenting a plan';
@@ -260,16 +324,16 @@ function describeTool(name, input) {
 
 function describePermission(name, input) {
   const i = input || {};
-  if (SHELL_TOOLS.has(name)) return `${name === 'PowerShell' ? 'PowerShell' : 'Bash'}: ${clip(shellCommand(i) || i.description, 200)}`;
+  if (SHELL_TOOLS.has(name)) return `${name === 'PowerShell' ? 'PowerShell' : 'Bash'}: ${clip(shellCommand(i) || i.description || i.toolSummary, 200)}`;
   if (name === 'apply_patch') return `Edit: ${patchFiles(i)}`;
-  if (i.file_path) return `${name}: ${base(i.file_path)}`;
-  if (i.url) return `${name}: ${clip(i.url, 120)}`;
+  if (i.file_path || i.Path || i.TargetFile) return `${name}: ${base(i.file_path || i.Path || i.TargetFile)}`;
+  if (i.url || i.Url) return `${name}: ${clip(i.url || i.Url, 120)}`;
   return describeTool(name, input);
 }
 
 function describeQuestion(input) {
   const qs = (input && Array.isArray(input.questions)) ? input.questions : [];
-  if (!qs.length) return 'Claude has a question for you';
+  if (!qs.length) return 'Has a question for you';
   const first = clip(qs[0].question || qs[0].header || 'A question', 260);
   return qs.length > 1 ? `${first} (+${qs.length - 1} more)` : first;
 }
@@ -325,9 +389,9 @@ function findAgentProcess() {
       const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
       const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
       // Claude Code shows up as "claude" (native build) or "node"/"bun" (npm
-      // build); Codex as "codex…". Shells in between are skipped.
+      // build); Codex as "codex…"; AGY as "agy" or "antigravity". Shells in between are skipped.
       // fields[19] = starttime, which guards against the PID being reused later.
-      if (/claude|codex|node|bun/i.test(comm)) {
+      if (/claude|codex|agy|antigravity|node|bun/i.test(comm)) {
         let args = [];
         try { args = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean); } catch (_) { /* ignore */ }
         return { pid, start: fields[19] || null, args };
@@ -398,7 +462,7 @@ function freshState(ev, now, agent = 'claude') {
     agent,
     session_id: ev.session_id,
     cwd: ev.cwd || '',
-    project: base(ev.cwd) || 'claude',
+    project: base(ev.cwd) || agent,
     title: '',          // what the pet calls this session (see refreshTitle)
     title_source: '',   // custom | ai | prompt | '' (= just the folder)
     custom_title: '',
@@ -446,7 +510,7 @@ function clearPendingWhere(state, pred) {
 function resolveTool(state, ev) {
   const name = ev.tool_name || '';
   const exactKey = `perm:${name}:${hashInput(ev.tool_input)}`;
-  if (name === 'AskUserQuestion') clearPendingWhere(state, p => p.kind === 'question' && p.tool === name);
+  if (name === 'AskUserQuestion' || name === 'ask_question') clearPendingWhere(state, p => p.kind === 'question' && p.tool === name);
   else if (name === 'ExitPlanMode') clearPendingWhere(state, p => p.kind === 'plan');
   else if (state.pending[exactKey]) delete state.pending[exactKey];
   else {
@@ -460,12 +524,12 @@ function resolveTool(state, ev) {
   clearPendingWhere(state, (_p, k) => k.startsWith('notif:'));
 }
 
-const TITLE_EVENTS = new Set(['SessionStart', 'UserPromptSubmit', 'Stop', 'StopFailure', 'PostCompact', 'Notification']);
+const TITLE_EVENTS = new Set(['SessionStart', 'UserPromptSubmit', 'PreInvocation', 'Stop', 'StopFailure', 'PostCompact', 'Notification']);
 function refreshTitle(state, eventName, now) {
   // The transcript is written asynchronously, so look again on the events where
   // a new title is likely, and at most every 5 s otherwise.
-  // (Codex transcripts don't carry titles, so its sessions go by first message)
-  if (state.transcript && state.agent !== 'codex' && (TITLE_EVENTS.has(eventName) || now - (state.title_checked || 0) > 5000)) {
+  // (Codex and AGY transcripts don't carry Claude titles, so their sessions go by first message)
+  if (state.transcript && state.agent === 'claude' && (TITLE_EVENTS.has(eventName) || now - (state.title_checked || 0) > 5000)) {
     const t = transcriptTitles(state.transcript, state.session_id);
     if (t.custom) state.custom_title = clip(t.custom, 80);
     if (t.ai) state.ai_title = clip(t.ai, 80);
@@ -484,9 +548,9 @@ function apply(state, ev, now, env = process.env) {
   if (ev.permission_mode) state.permission_mode = ev.permission_mode;
   if (ev.session_title) state.custom_title = clip(ev.session_title, 80);
   if (ev.transcript_path) state.transcript = ev.transcript_path;
-  // (a Codex started from inside a Claude Code shell inherits this variable, so
+  // (a Codex or AGY started from inside a Claude Code shell inherits this variable, so
   // only trust it for Claude Code sessions)
-  if (env.CLAUDE_CODE_ENTRYPOINT && state.agent !== 'codex') {
+  if (env.CLAUDE_CODE_ENTRYPOINT && state.agent === 'claude') {
     state.entrypoint = env.CLAUDE_CODE_ENTRYPOINT;
     // Undocumented but observed: "cli" = terminal, "claude-desktop" = app,
     // "sdk-*" = `claude -p`, "agent-sdk" = Agent SDK. Treat SDK, MCP and CI runs as headless.
@@ -527,8 +591,40 @@ function apply(state, ev, now, env = process.env) {
       }
       break;
 
+    case 'PreInvocation': {
+      // AGY fires PreInvocation before each model call (both at the start of a
+      // user turn and again after tool calls within the same turn).
+      const said = ev.prompt ? cleanPrompt(ev.prompt) : '';
+      const nextPrompt = said ? clip(said, 240) : '';
+      const newTurn = state.phase !== 'working' || (nextPrompt && nextPrompt !== state.prompt);
+      if (state.phase !== 'compacting') state.phase = 'working';
+      state.pending = {};
+      state.activity = 'Thinking…';
+      state.error = '';
+      state.error_kind = '';
+      state.note = '';
+      state.step_since = null;
+      if (newTurn) {
+        state.fail_streak = 0;
+        state.branch = gitBranch(state.cwd);
+      }
+      if (nextPrompt) {
+        state.prompt = nextPrompt;
+        if (!state.first_prompt && !said.startsWith('/')) state.first_prompt = clip(said, 80);
+      }
+      break;
+    }
+
+    case 'PostInvocation':
+      state.pending = {};
+      if (state.phase === 'working') {
+        state.activity = 'Thinking…';
+        state.step_since = null;
+      }
+      break;
+
     case 'PreToolUse':
-      if (tool === 'AskUserQuestion') {
+      if (tool === 'AskUserQuestion' || tool === 'ask_question') {
         state.pending[`q:${tool}`] = { kind: 'question', tool, detail: describeQuestion(ev.tool_input), since: now };
       } else if (tool === 'ExitPlanMode') {
         state.pending[`plan:${tool}`] = { kind: 'plan', tool, detail: describePlan(ev.tool_input), since: now };
@@ -539,7 +635,7 @@ function apply(state, ev, now, env = process.env) {
       break;
 
     case 'PermissionRequest':
-      if (tool === 'AskUserQuestion') {
+      if (tool === 'AskUserQuestion' || tool === 'ask_question') {
         state.pending[`q:${tool}`] = state.pending[`q:${tool}`] ||
           { kind: 'question', tool, detail: describeQuestion(ev.tool_input), since: now };
       } else if (tool === 'ExitPlanMode') {
@@ -560,12 +656,12 @@ function apply(state, ev, now, env = process.env) {
       state.activity = 'Thinking…';
       if (!fromHelper) state.step_since = null;
       {
-        // Claude Code reports failures as PostToolUseFailure. Codex only has
-        // PostToolUse, and today sends shell output as plain text (no exit
-        // code), so this only catches failures if it ever sends an object.
+        // Claude Code reports failures as PostToolUseFailure. Codex uses
+        // PostToolUse; AGY sets ev.error on PostToolUse when a tool fails.
         const r = ev.tool_response;
         const code = r && typeof r === 'object' ? (r.exit_code != null ? r.exit_code : r.exitCode) : undefined;
-        const failed = name === 'PostToolUseFailure' ? !ev.is_interrupt : (name === 'PostToolUse' && typeof code === 'number' && code !== 0);
+        const failed = name === 'PostToolUseFailure' ? !ev.is_interrupt
+          : (name === 'PostToolUse' && (!!ev.error || (typeof code === 'number' && code !== 0)));
         if (failed) state.fail_streak = (state.fail_streak || 0) + 1;
         else if (name === 'PostToolUse' && !fromHelper) state.fail_streak = 0;
       }
@@ -623,14 +719,45 @@ function apply(state, ev, now, env = process.env) {
       break;
     }
 
-    case 'Stop':
+    case 'Stop': {
       if (ev.turn_id) state.closed_turns = remember(state.closed_turns, ev.turn_id, 8);
-      state.phase = 'done';
+      const tr = ev.terminationReason || '';
       state.pending = {};
       state.activity = '';
       state.step_since = null;
-      if (ev.last_assistant_message) state.last_message = clip(stripMarkdown(ev.last_assistant_message), 300);
+      if (tr === 'USER_CANCELED') {
+        state.phase = 'idle';
+        state.note = 'Interrupted — over to you';
+      } else if (tr === 'MAX_TOKEN_BUDGET_EXCEEDED') {
+        state.phase = 'error';
+        state.error_kind = 'output';
+        state.error = 'Token budget exceeded';
+      } else if (tr === 'MAX_INVOCATIONS' || tr === 'MAX_FORCED_INVOCATIONS') {
+        state.phase = 'error';
+        state.error_kind = 'other';
+        state.error = 'Max invocations reached';
+      } else if (tr === 'ERROR' || (state.agent === 'agy' && ev.error)) {
+        const rawErr = ev.error && typeof ev.error === 'object'
+          ? (ev.error.message || ev.error.error || JSON.stringify(ev.error))
+          : ev.error;
+        const msg = String(rawErr || 'Stopped due to an error');
+        state.error = clip(msg, 200);
+        if (/rate.?limit|quota|429|resource.?exhausted/i.test(msg)) {
+          state.phase = 'limit';
+          state.error_kind = 'limit';
+        } else {
+          state.phase = 'error';
+          state.error_kind = /auth|login|credential|unauthorized|401|403/i.test(msg) ? 'auth'
+            : /billing|payment/i.test(msg) ? 'billing'
+              : /overload|capacity|503|unavailable|server.?error/i.test(msg) ? 'busy' : 'other';
+        }
+      } else {
+        state.phase = 'done';
+        const reply = ev.last_assistant_message || (state.agent === 'agy' ? agyLastMessage(state.transcript) : '');
+        if (reply) state.last_message = clip(stripMarkdown(reply), 300);
+      }
       break;
+    }
 
     case 'StopFailure': {
       const kind = ev.error || 'unknown';
@@ -757,9 +884,30 @@ function relay(state) {
   });
 }
 
+function normalizeAgyEvent(ev) {
+  if (!ev || typeof ev !== 'object') return ev;
+  const tc = ev.toolCall && typeof ev.toolCall === 'object' ? ev.toolCall : null;
+  const cwd = ev.cwd || (Array.isArray(ev.workspacePaths) && ev.workspacePaths[0]) || '';
+  return {
+    ...ev,
+    session_id: ev.session_id || ev.conversationId || '',
+    hook_event_name: ev.hook_event_name || ev.hookEventName || '',
+    cwd,
+    transcript_path: ev.transcript_path != null ? ev.transcript_path : (ev.transcriptPath || ''),
+    model: ev.model || ev.modelName || '',
+    prompt: ev.prompt != null ? ev.prompt : (ev.lastUserInput || ''),
+    tool_name: ev.tool_name || (tc && tc.name) || '',
+    tool_input: ev.tool_input != null ? ev.tool_input : (tc && tc.args),
+    tool_use_id: ev.tool_use_id || (tc && tc.id) || '',
+  };
+}
+
 // ------------------------------------------------------------------- main --
 
-async function handle(ev, env = process.env, agent = 'claude') {
+async function handle(rawEv, env = process.env, agent = 'claude') {
+  const isAgy = agent === 'agy' || (rawEv && (rawEv.conversationId || rawEv.hookEventName));
+  const resolvedAgent = isAgy && agent === 'claude' ? 'agy' : agent;
+  const ev = isAgy ? normalizeAgyEvent(rawEv) : rawEv;
   if (!ev || !ev.session_id || !ev.hook_event_name) return;
   if (/^(off|0|false|no)$/i.test(envAny('', env))) return;
   fs.mkdirSync(SESS_DIR, { recursive: true });
@@ -771,45 +919,63 @@ async function handle(ev, env = process.env, agent = 'claude') {
   const state = withLock(file, () => {
     let s = readState(file);
     if (s && !s.ended && isLate(s, ev)) { late = true; return null; }
-    if (!s || (s.ended && ev.hook_event_name !== 'SessionEnd')) s = freshState(ev, now, agent);
-    if (!s.agent) s.agent = agent;
+    if (!s || (s.ended && ev.hook_event_name !== 'SessionEnd')) s = freshState(ev, now, resolvedAgent);
+    if (!s.agent) s.agent = resolvedAgent;
     if (!s.claude_pid) {
       const proc = findAgentProcess();
       if (proc) {
         s.claude_pid = proc.pid;
         s.claude_pid_start = proc.start;
-        // `codex exec "…"` is a scripted run, like `claude -p`
+        // `codex exec "…"` and `agy -p` / `agy --print` / `agy acp` are scripted runs, like `claude -p`
         if (s.agent === 'codex' && proc.args.slice(1).includes('exec')) s.headless = true;
+        if (s.agent === 'agy' && proc.args.slice(1).some(a => a === '-p' || a === '--print' || a === '--prompt' || a === 'acp')) s.headless = true;
       }
     }
     const next = apply(s, ev, now, env);
     writeState(file, next);
     return next;
   });
-  logActivity(agent, ev, late ? 'late-skipped' : '');
+  logActivity(resolvedAgent, ev, late ? 'late-skipped' : '');
   if (state) await relay(state);
 }
 
-if (require.main === module) {
-  // Hard safety net: whatever happens, get out of Claude Code's way.
-  setTimeout(() => process.exit(0), 4000).unref();
+function agyReply(ev) {
+  const name = ev && (ev.hookEventName || ev.hook_event_name);
+  return AGY_DECISION_EVENTS.has(name) ? '{"decision":"allow"}' : '{}';
+}
 
+if (require.main === module) {
   let raw = '';
-  process.stdin.setEncoding('utf8');
-  process.stdin.on('data', chunk => { raw += chunk; });
+  let ev = null;
+  let replied = false;
   const ai = process.argv.indexOf('--agent');
   const agent = ai > 0 && AGENTS.has(process.argv[ai + 1]) ? process.argv[ai + 1] : 'claude';
+  const sendReply = () => {
+    if (replied) return;
+    replied = true;
+    if (agent === 'codex' && ev && JSON_REPLY_EVENTS.has(ev.hook_event_name)) process.stdout.write('{}');
+    else if (agent === 'agy') process.stdout.write(agyReply(ev));
+  };
+
+  // Hard safety net: whatever happens, get out of the agent's way.
+  setTimeout(() => { sendReply(); process.exit(0); }, 4000).unref();
+
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', chunk => { raw += chunk; });
   process.stdin.on('end', async () => {
-    let ev = null;
     try {
       if (raw.trim()) { ev = JSON.parse(raw); await handle(ev, process.env, agent); }
     } catch (err) {
       logError(err);
     }
-    if (agent === 'codex' && ev && JSON_REPLY_EVENTS.has(ev.hook_event_name)) process.stdout.write('{}');
+    sendReply();
     process.exit(0);
   });
-  process.stdin.on('error', err => { logError(err); process.exit(0); });
+  process.stdin.on('error', err => {
+    logError(err);
+    sendReply();
+    process.exit(0);
+  });
 }
 
-module.exports = { isLate, ACTIVITY_FILE, apply, freshState, describeTool, describePermission, shellCommand, gitBranch, cleanPrompt, transcriptTitles, handle, SESS_DIR };
+module.exports = { isLate, ACTIVITY_FILE, apply, freshState, describeTool, describePermission, shellCommand, gitBranch, cleanPrompt, transcriptTitles, agyLastMessage, normalizeAgyEvent, handle, SESS_DIR };

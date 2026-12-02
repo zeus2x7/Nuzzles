@@ -45,7 +45,7 @@ const DEFAULTS = {
   batColors: true,              // give each session its own shade
   fps: 24,                      // animation frame rate cap (slow sleepy moves use half)
   calmPets: false,              // pets hold still unless they need you
-  pets: { claude: 'bat', codex: 'owl' }, // which pet stands in for each agent: bat, owl, cat, ghost, puppy
+  pets: { claude: 'bat', codex: 'owl', agy: 'cat' }, // which pet stands in for each agent: bat, owl, cat, ghost, puppy
   remindEveryMinutes: 5,        // re-squeak while a bat waits on you (0 = off)
   collapseDoneAfterMinutes: 0,  // shrink finished bats to mini after N minutes (0 = off)
   autoExpandOnAttention: false, // pop mini bats open when they need you
@@ -60,15 +60,16 @@ const THEMES = ['system', 'light', 'dark'];
 const OPACITY_PRESETS = [100, 90, 80, 70, 60, 50, 40, 30, 20];
 const MIN_OPACITY = 0.2;
 const PETS = { bat: 'Bat', owl: 'Owl', cat: 'Cat', ghost: 'Ghost', puppy: 'Puppy' };
-const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex' };
-const agentOf = (s) => (s && s.agent === 'codex' ? 'codex' : 'claude');
+const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', agy: 'AGY' };
+const RESUME_CMDS = { claude: 'claude --resume', codex: 'codex resume', agy: 'agy --resume' };
+const agentOf = (s) => (s && AGENT_NAMES[s.agent] ? s.agent : 'claude');
 function petFor(agent) {
   const p = config.pets && config.pets[agent];
   return PETS[p] ? p : DEFAULTS.pets[agent];
 }
 // "zsh · Add dark mode" — the folder, then the session's own name
 function sessionName(s) {
-  const folder = s.project || (agentOf(s) === 'codex' ? 'codex' : 'claude');
+  const folder = s.project || agentOf(s);
   return s.title ? `${folder} · ${s.title}` : folder;
 }
 const MIN_W = 190, MIN_H = 104, MAX_W = 720, MAX_H = 520;
@@ -707,7 +708,7 @@ function globalMenuItems() {
       click: (i) => setConfig({ autoExpandOnAttention: i.checked }),
     },
     {
-      label: 'Show scripted runs (claude -p)', type: 'checkbox', checked: !!config.showHeadless,
+      label: 'Show scripted runs (claude -p, codex exec, agy -p)', type: 'checkbox', checked: !!config.showHeadless,
       click: (i) => { setConfig({ showHeadless: i.checked }); seenMtime.clear(); },
     },
     { label: 'Start at login', type: 'checkbox', checked: autostart.isEnabled(), click: (i) => setStartAtLogin(i.checked) },
@@ -740,7 +741,7 @@ function batMenu(b) {
     { label: 'Open project folder', enabled: !!s.cwd && !s.remote, click: () => shell.openPath(s.cwd) },
     {
       label: 'Copy resume command', enabled: !!s.session_id,
-      click: () => clipboard.writeText(`cd ${JSON.stringify(s.cwd || '.')} && ${agentOf(s) === 'codex' ? 'codex resume' : 'claude --resume'} ${s.session_id}`),
+      click: () => clipboard.writeText(`cd ${JSON.stringify(s.cwd || '.')} && ${RESUME_CMDS[agentOf(s)]} ${s.session_id}`),
     },
     { label: 'Copy session ID', click: () => clipboard.writeText(s.session_id || b.id) },
     { label: 'Forget this session', click: () => forget(b) },
@@ -761,12 +762,16 @@ function updateTray() {
   const working = list.filter(b => b.state.status === 'working').length;
   tray.setToolTip(`${names.APP} — ${list.length} session(s), ${working} working, ${waiting} waiting on you${config.dnd ? ' (do not disturb)' : ''}`);
   if (process.platform === 'darwin') tray.setTitle(waiting ? String(waiting) : '');
-  const sessionItems = list.map(b => ({
-    label: `${ATTENTION.has(b.state.status) ? '● ' : ''}${sessionName(b.state)}${agentOf(b.state) === 'codex' ? ' (Codex)' : ''}${b.state.remote ? ` @${b.state.host}` : ''} — ${STATUS_TEXT[b.state.status] || b.state.status}`,
-    click: () => { showBat(b); setMini(b, false); },
-  }));
+  const sessionItems = list.map(b => {
+    const ag = agentOf(b.state);
+    const chip = ag !== 'claude' ? ` (${AGENT_NAMES[ag]})` : '';
+    return {
+      label: `${ATTENTION.has(b.state.status) ? '● ' : ''}${sessionName(b.state)}${chip}${b.state.remote ? ` @${b.state.host}` : ''} — ${STATUS_TEXT[b.state.status] || b.state.status}`,
+      click: () => { showBat(b); setMini(b, false); },
+    };
+  });
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: list.length ? `${list.length} pet${list.length > 1 ? 's' : ''} on duty` : 'No Claude Code or Codex sessions yet', enabled: false },
+    { label: list.length ? `${list.length} pet${list.length > 1 ? 's' : ''} on duty` : 'No Claude Code, Codex or AGY sessions yet', enabled: false },
     ...sessionItems,
     { type: 'separator' },
     ...globalMenuItems(),

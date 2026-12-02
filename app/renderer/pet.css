@@ -93,6 +93,7 @@ body:not(.named) #folder { max-width: none; }
 .chip.branch::before { content: "⑂ "; opacity: .7; }
 .chip.host { background: rgba(var(--c-rgb), .22); }
 .chip.agent { background: #10a37f38; color: #d9fff2; }
+.chip.agent[data-agent="agy"] { background: #4285f438; color: #dbeafe; }
 .chip.host::before { content: "@"; opacity: .7; }
 .spacer { flex: 1 1 0; min-width: 34px; }
 /* window buttons float over the header's right end, only on hover */
@@ -432,6 +433,7 @@ body.theme-light { color: #2a2250; }
 .theme-light .chip { background: #2a225012; color: #3a3163; }
 .theme-light .chip.host { background: rgba(var(--c-rgb), .24); }
 .theme-light .chip.agent { background: #10a37f24; color: #0b6b53; }
+.theme-light .chip.agent[data-agent="agy"] { background: #4285f424; color: #1d4ed8; }
 .theme-light .btns { background: #ffffffeb; box-shadow: 0 1px 4px #2a225030; }
 .theme-light .btn { background: #2a225010; color: #2a2250; }
 .theme-light .btn:hover { background: #2a225026; }

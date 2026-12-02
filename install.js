@@ -3,10 +3,12 @@
  * Nuzzles — installer. Licensed under the Apache License, Version 2.0
  *
  *   node install.js                         add the hooks + start the pets at login
- *                                           (Claude Code, plus Codex if ~/.codex exists)
+ *                                           (Claude Code, plus Codex if ~/.codex exists,
+ *                                            plus AGY if ~/.gemini exists)
  *   node install.js --no-autostart          hooks only
  *   node install.js --codex / --no-codex    force Codex hooks on / off
- *   node install.js --no-claude             Codex only
+ *   node install.js --agy / --no-agy        force AGY hooks on / off
+ *   node install.js --no-claude             skip Claude Code
  *   node install.js --remote <url> --token <token>
  *                                           on a remote machine: hooks that also
  *                                           relay status to your desktop's pets
@@ -41,6 +43,9 @@ const MARKER = names.HOOK_FILE;
 const LEGACY_MARKERS = names.LEGACY.map(l => l.marker);
 const CODEX_DIR = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
 const CODEX_HOOKS = path.join(CODEX_DIR, 'hooks.json');
+const GEMINI_DIR = process.env.GEMINI_CONFIG_DIR || path.join(os.homedir(), '.gemini');
+const AGY_DIR = process.env.AGY_HOME || path.join(GEMINI_DIR, 'config');
+const AGY_HOOKS = path.join(AGY_DIR, 'hooks.json');
 
 // Every event the pets care about. All run async (in the background) so they
 // never slow Claude down — except SessionEnd, which must finish before exit.
@@ -80,6 +85,19 @@ const CODEX_EVENTS = [
   'SessionEnd',
 ];
 
+// AGY (Antigravity) keeps global hooks in ~/.gemini/config/hooks.json under
+// named hook specs. PreToolUse and PostToolUse use a { matcher, hooks } group;
+// the rest are flat handler arrays.
+const AGY_EVENTS = [
+  'SessionStart',
+  'PreInvocation',
+  'PostInvocation',
+  'PreToolUse',
+  'PostToolUse',
+  'Stop',
+];
+const AGY_GROUPED_EVENTS = new Set(['PreToolUse', 'PostToolUse']);
+
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(name);
 const option = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
@@ -105,6 +123,10 @@ function codexEntry(event) {
   if (event === 'SessionEnd') entry.timeout = 3;
   else { entry.async = true; entry.timeout = event === 'Interrupt' ? 3 : 10; }
   return entry;
+}
+
+function agyEntry() {
+  return { type: 'command', command: `${quote(process.execPath)} ${quote(HOOK_DEST)} --agent agy`, timeout: 5 };
 }
 
 function isOurs(h) {
@@ -144,6 +166,7 @@ function writeJson(file, data) {
 
 function wantClaude() { return !flag('--no-claude'); }
 function wantCodex() { return !flag('--no-codex') && (flag('--codex') || fs.existsSync(CODEX_DIR)); }
+function wantAgy() { return !flag('--no-agy') && (flag('--agy') || fs.existsSync(AGY_DIR) || fs.existsSync(GEMINI_DIR)); }
 
 // Merge our handlers into a { hooks: {…} } file (Claude settings or Codex hooks.json).
 function addHooks(file, events, entryFor) {
@@ -172,6 +195,80 @@ function countOurs(file) {
   const found = [];
   for (const [event, groups] of Object.entries(readJson(file).hooks || {})) {
     for (const g of groups || []) for (const h of g.hooks || []) if (isOurs(h)) found.push(event);
+  }
+  return found;
+}
+
+// Merge our handlers into AGY's ~/.gemini/config/hooks.json ({ <name>: { <Event>: [...] } }).
+function stripAgy(data) {
+  if (!data || typeof data !== 'object') return 0;
+  let removed = 0;
+  for (const hookName of Object.keys(data)) {
+    const spec = data[hookName];
+    if (!spec || typeof spec !== 'object' || Array.isArray(spec)) continue;
+    let specRemoved = 0;
+    for (const event of Object.keys(spec)) {
+      if (event === 'enabled' || !Array.isArray(spec[event])) continue;
+      const kept = [];
+      for (const item of spec[event]) {
+        if (item && Array.isArray(item.hooks)) {
+          const others = item.hooks.filter(h => !isOurs(h));
+          const diff = item.hooks.length - others.length;
+          removed += diff; specRemoved += diff;
+          if (others.length) kept.push({ ...item, hooks: others });
+          else if (!item.hooks.length) kept.push(item);
+        } else if (item && typeof item === 'object' && isOurs(item)) {
+          removed++; specRemoved++;
+        } else {
+          kept.push(item);
+        }
+      }
+      if (kept.length) spec[event] = kept;
+      else delete spec[event];
+    }
+    const remainingEvents = Object.keys(spec).filter(k => k !== 'enabled');
+    if (!remainingEvents.length && (hookName === names.ID || specRemoved > 0)) delete data[hookName];
+  }
+  return removed;
+}
+
+function addAgyHooks(file) {
+  const data = readJson(file);
+  const bak = backup(file);
+  stripAgy(data);
+  const spec = {};
+  for (const event of AGY_EVENTS) {
+    spec[event] = AGY_GROUPED_EVENTS.has(event) ? [{ matcher: '*', hooks: [agyEntry()] }] : [agyEntry()];
+  }
+  data[names.ID] = spec;
+  writeJson(file, data);
+  return bak;
+}
+
+function removeAgyHooks(file) {
+  if (!fs.existsSync(file)) return 0;
+  const data = readJson(file);
+  backup(file);
+  const removed = stripAgy(data);
+  writeJson(file, data);
+  return removed;
+}
+
+function countAgyOurs(file) {
+  const found = [];
+  const data = readJson(file);
+  for (const spec of Object.values(data || {})) {
+    if (!spec || typeof spec !== 'object' || Array.isArray(spec)) continue;
+    for (const [event, items] of Object.entries(spec)) {
+      if (!Array.isArray(items)) continue;
+      for (const item of items) {
+        if (item && Array.isArray(item.hooks)) {
+          if (item.hooks.some(isOurs)) found.push(event);
+        } else if (isOurs(item)) {
+          found.push(event);
+        }
+      }
+    }
   }
   return found;
 }
@@ -298,8 +395,8 @@ function install() {
     process.exit(1);
   }
 
-  if (!wantClaude() && !wantCodex()) {
-    console.error('Nothing to do: --no-claude and no Codex found (use --codex to set it up anyway).');
+  if (!wantClaude() && !wantCodex() && !wantAgy()) {
+    console.error('Nothing to do: --no-claude and neither Codex nor AGY found (use --codex or --agy to set them up anyway).');
     process.exit(1);
   }
   const moved = migrateFromOldNames();
@@ -321,6 +418,10 @@ function install() {
     console.log(`     /hooks and trust the ${names.APP} ones (desktop app: Settings → Hooks).`);
     console.log('     Needed again after updates that change the hook command.');
   }
+  if (wantAgy()) {
+    const bak = addAgyHooks(AGY_HOOKS);
+    console.log(`   AGY         : ${AGY_HOOKS}${bak ? `  (backup: ${path.basename(bak)})` : ''}`);
+  }
 
   if (remoteUrl) {
     fs.writeFileSync(REMOTE_FILE, JSON.stringify({ url: remoteUrl, token: option('--token') || '' }, null, 2), { mode: 0o600 });
@@ -338,8 +439,8 @@ function install() {
 }
 
 function uninstall() {
-  for (const file of [SETTINGS, CODEX_HOOKS]) {
-    const removed = removeHooks(file);
+  for (const [file, fn] of [[SETTINGS, removeHooks], [CODEX_HOOKS, removeHooks], [AGY_HOOKS, removeAgyHooks]]) {
+    const removed = fn(file);
     if (removed) console.log(`Removed ${removed} ${names.APP} hook handler(s) from ${file} (backed up first).`);
   }
   for (const f of [HOOK_DEST, REMOTE_FILE]) { try { fs.unlinkSync(f); } catch (_) { /* already gone */ } }
@@ -355,6 +456,9 @@ function status() {
   const cfound = countOurs(CODEX_HOOKS);
   const cmissing = CODEX_EVENTS.filter(e => !cfound.includes(e));
   console.log(`Codex hooks: ${cfound.length}/${CODEX_EVENTS.length} events${cmissing.length && cfound.length ? ` (missing: ${cmissing.join(', ')})` : ''}${cfound.length ? ' (trust them once with /hooks in Codex)' : fs.existsSync(CODEX_DIR) ? '' : ' (Codex not found)'}.`);
+  const afound = countAgyOurs(AGY_HOOKS);
+  const amissing = AGY_EVENTS.filter(e => !afound.includes(e));
+  console.log(`AGY hooks: ${afound.length}/${AGY_EVENTS.length} events${amissing.length && afound.length ? ` (missing: ${amissing.join(', ')})` : ''}${afound.length || fs.existsSync(AGY_DIR) || fs.existsSync(GEMINI_DIR) ? '' : ' (AGY not found)'}.`);
   console.log(`Hook script present: ${fs.existsSync(HOOK_DEST) ? 'yes' : 'no'} (${HOOK_DEST})`);
   let n = 0;
   try { n = fs.readdirSync(path.join(BATS_DIR, 'sessions')).filter(f => f.endsWith('.json')).length; } catch (_) { /* none */ }

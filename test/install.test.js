@@ -5,10 +5,11 @@ const fs = require('fs'), path = require('path'), os = require('os'), assert = r
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-cfg-'));
 const xdg = fs.mkdtempSync(path.join(os.tmpdir(), 'xdg-cfg-')); // never touch the real autostart folder
 const codexHome = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
+const agyHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-home-'));
 const home = path.join(dir, 'nuzzles');
 // a fake HOME too, so the upgrade code never sees a real ~/.nudgelings
 const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'home-'));
-const env = { ...process.env, HOME: fakeHome, CLAUDE_CONFIG_DIR: dir, NUZZLES_DIR: home, XDG_CONFIG_HOME: xdg, CODEX_HOME: codexHome };
+const env = { ...process.env, HOME: fakeHome, CLAUDE_CONFIG_DIR: dir, NUZZLES_DIR: home, XDG_CONFIG_HOME: xdg, CODEX_HOME: codexHome, AGY_HOME: agyHome };
 for (const k of ['NUDGELINGS_DIR', 'CLAUDE_BATS_DIR']) delete env[k];
 // and no pets app to ask: never ping (or stop) one that runs on this machine
 const quiet = () => { fs.mkdirSync(home, { recursive: true }); fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ remotePort: 0 })); };
@@ -16,6 +17,9 @@ quiet();
 const CODEX_HOOKS = path.join(codexHome, 'hooks.json');
 const codexOriginal = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'notify-send "Codex done"' }] }] } };
 fs.writeFileSync(CODEX_HOOKS, JSON.stringify(codexOriginal, null, 2));
+const AGY_HOOKS = path.join(agyHome, 'hooks.json');
+const agyOriginal = { 'lint-checker': { PostToolUse: [{ matcher: 'run_command', hooks: [{ type: 'command', command: './lint.sh' }] }] } };
+fs.writeFileSync(AGY_HOOKS, JSON.stringify(agyOriginal, null, 2));
 const SETTINGS = path.join(dir, 'settings.json');
 const DESKTOP = path.join(xdg, 'autostart', 'nuzzles.desktop');
 const linux = process.platform === 'linux';
@@ -58,6 +62,22 @@ assert.deepStrictEqual(cx.hooks.Stop[0], codexOriginal.hooks.Stop[0], "user's Co
 execFileSync('/bin/sh', ['-c', cxOurs[0][1].command], { input: JSON.stringify({ session_id: 'cx1', cwd: '/tmp/p', hook_event_name: 'SessionStart', model: 'm' }), env });
 assert.strictEqual(JSON.parse(fs.readFileSync(path.join(home, 'sessions', 'cx1.json'), 'utf8')).agent, 'codex');
 
+// AGY: found because AGY_HOME exists; merged next to existing top-level hook specs
+const ag = JSON.parse(fs.readFileSync(AGY_HOOKS, 'utf8'));
+assert.deepStrictEqual(ag['lint-checker'], agyOriginal['lint-checker'], "user's AGY hook kept");
+assert.ok(ag.nuzzles && typeof ag.nuzzles === 'object', 'nuzzles AGY hook spec written');
+assert.strictEqual(Object.keys(ag.nuzzles).length, 6);
+assert.strictEqual(ag.nuzzles.PreToolUse[0].matcher, '*');
+assert.strictEqual(ag.nuzzles.PostToolUse[0].matcher, '*');
+assert.ok(ag.nuzzles.SessionStart[0].command.endsWith('--agent agy'));
+assert.strictEqual(ag.nuzzles.SessionStart[0].timeout, 5);
+const agOut = execFileSync('/bin/sh', ['-c', ag.nuzzles.SessionStart[0].command], {
+  input: JSON.stringify({ conversationId: 'ag1', cwd: '/tmp/p', hookEventName: 'SessionStart', modelName: 'auto' }),
+  env,
+}).toString();
+assert.strictEqual(agOut, '{}');
+assert.strictEqual(JSON.parse(fs.readFileSync(path.join(home, 'sessions', 'ag1.json'), 'utf8')).agent, 'agy');
+
 if (linux) {
   assert.ok(fs.existsSync(DESKTOP), 'start-at-login entry written by default');
   const desk = fs.readFileSync(DESKTOP, 'utf8');
@@ -75,14 +95,17 @@ run('--uninstall');
 const after = JSON.parse(fs.readFileSync(SETTINGS, 'utf8'));
 assert.deepStrictEqual(after, original, 'uninstall restores the original settings exactly');
 assert.deepStrictEqual(JSON.parse(fs.readFileSync(CODEX_HOOKS, 'utf8')), codexOriginal, 'and the Codex hooks.json');
+assert.deepStrictEqual(JSON.parse(fs.readFileSync(AGY_HOOKS, 'utf8')), agyOriginal, 'and the AGY hooks.json');
 
-// --no-codex / --no-claude
-run('--no-codex', '--no-autostart');
+// --no-codex / --no-claude / --no-agy
+run('--no-codex', '--no-agy', '--no-autostart');
 assert.strictEqual(oursIn(JSON.parse(fs.readFileSync(CODEX_HOOKS, 'utf8'))).length, 0);
+assert.ok(!JSON.parse(fs.readFileSync(AGY_HOOKS, 'utf8')).nuzzles);
 run('--uninstall');
-run('--no-claude', '--no-autostart');
+run('--no-claude', '--no-agy', '--no-autostart');
 assert.strictEqual(oursIn(JSON.parse(fs.readFileSync(SETTINGS, 'utf8'))).length, 0);
 assert.strictEqual(oursIn(JSON.parse(fs.readFileSync(CODEX_HOOKS, 'utf8'))).length, 12);
+assert.ok(!JSON.parse(fs.readFileSync(AGY_HOOKS, 'utf8')).nuzzles);
 run('--uninstall');
 if (linux) assert.ok(!fs.existsSync(DESKTOP), 'uninstall removes the login entry');
 const baks = fs.readdirSync(dir).filter(f => f.includes('.bak-nuzzles-'));

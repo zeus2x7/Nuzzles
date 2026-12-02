@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Nuzzles doctor: checks each link between Claude Code / Codex and the
+// Nuzzles doctor: checks each link between Claude Code / Codex / AGY and the
 // pets, and says what to fix.
 //
 //   npm run doctor            read-only checks
@@ -28,10 +28,14 @@ const APP_CONFIG = path.join(BASE, 'config.json');
 const CODEX_DIR = process.env.CODEX_HOME || path.join(HOME, '.codex');
 const CODEX_HOOKS = path.join(CODEX_DIR, 'hooks.json');
 const CODEX_CONFIG = path.join(CODEX_DIR, 'config.toml');
+const GEMINI_DIR = process.env.GEMINI_CONFIG_DIR || path.join(HOME, '.gemini');
+const AGY_DIR = process.env.AGY_HOME || path.join(GEMINI_DIR, 'config');
+const AGY_HOOKS = path.join(AGY_DIR, 'hooks.json');
 const MARKER = names.HOOK_FILE;
 const UPGRADE = 'Finish the upgrade to the new name: npm run install-hooks';
 const CLAUDE_EVENTS = 16;
 const CODEX_EVENTS = 12;
+const AGY_EVENTS = 6;
 
 const color = process.stdout.isTTY && !process.env.NO_COLOR;
 const paint = (code, s) => (color ? `\x1b[${code}m${s}\x1b[0m` : s);
@@ -80,6 +84,51 @@ function ourHandlers(file) {
     });
   }
   return { data, handlers: out, legacy };
+}
+
+// AGY hooks live in ~/.gemini/config/hooks.json under { <name>: { <Event>: [...] } }.
+function ourAgyHandlers(file) {
+  const data = readJson(file);
+  const out = [];
+  const legacy = new Map();
+  const disabled = [];
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return { data, handlers: out, legacy, disabled };
+  for (const [hookName, spec] of Object.entries(data)) {
+    if (!spec || typeof spec !== 'object' || Array.isArray(spec)) continue;
+    let hasOurs = false;
+    for (const [event, items] of Object.entries(spec)) {
+      if (!Array.isArray(items)) continue;
+      for (const item of items) {
+        const list = item && Array.isArray(item.hooks) ? item.hooks : [item];
+        for (const h of list) {
+          if (isOurs(h)) { out.push({ hookName, event, handler: h }); hasOurs = true; }
+          else { const old = legacyOf(h); if (old) legacy.set(old.name, (legacy.get(old.name) || 0) + 1); }
+        }
+      }
+    }
+    if (hasOurs && spec.enabled === false) disabled.push(hookName);
+  }
+  return { data, handlers: out, legacy, disabled };
+}
+
+function agyBinaries() {
+  const found = [];
+  const win = process.platform === 'win32';
+  for (const cmd of ['agy', 'antigravity']) {
+    const which = win
+      ? spawnSync('where.exe', [cmd], { encoding: 'utf8' })
+      : spawnSync('sh', ['-c', `command -v ${cmd}`], { encoding: 'utf8' });
+    if (which.status === 0 && which.stdout.trim()) {
+      const bin = which.stdout.trim().split(/\r?\n/)[0].trim();
+      const v = spawnSync(bin, ['--version'], {
+        encoding: 'utf8',
+        timeout: 5000,
+        shell: win && /\.(cmd|bat)$/i.test(bin),
+      });
+      found.push({ cmd, bin, version: v.status === 0 ? (v.stdout || '').trim().split(/\r?\n/)[0] : '' });
+    }
+  }
+  return found;
 }
 
 // --------------------------------------------------- Codex trust (config.toml)
@@ -392,6 +441,37 @@ async function main() {
     }
   }
 
+  // -------------------------------------------------------------------- AGY
+  head('AGY');
+  const agyPresent = fs.existsSync(AGY_HOOKS) || fs.existsSync(AGY_DIR) || fs.existsSync(GEMINI_DIR);
+  if (!agyPresent) {
+    say(' ', `no ${GEMINI_DIR}, so AGY looks unused here (skipped)`);
+  } else {
+    const ag = ourAgyHandlers(AGY_HOOKS);
+    if (!ag.data && fs.existsSync(AGY_HOOKS)) { say(BAD, `${AGY_HOOKS} is not valid JSON`); fix(`Fix or remove ${AGY_HOOKS}, then: npm run install-hooks -- --agy`); }
+    const agEvents = new Set(ag.handlers.map(h => h.event));
+    if (agEvents.size >= AGY_EVENTS) say(OK, `hooks installed in ${AGY_HOOKS} for ${agEvents.size}/${AGY_EVENTS} events`);
+    else { say(BAD, `hooks installed for ${agEvents.size}/${AGY_EVENTS} events`); fix('Install the AGY hooks: npm run install-hooks -- --agy'); }
+    if (ag.disabled.length) {
+      say(BAD, `hook spec disabled ("enabled": false) in ${AGY_HOOKS}: ${ag.disabled.join(', ')}`);
+      fix(`Remove "enabled": false from ${ag.disabled.join(', ')} in ${AGY_HOOKS}`);
+    }
+    for (const [old, n] of ag.legacy) { say(BAD, `${n} old ${old} hook(s) are still in ${AGY_HOOKS}`); fix(UPGRADE); }
+    const agNode = ag.handlers[0] && commandNode(ag.handlers[0].handler.command);
+    if (agNode && !fs.existsSync(agNode)) { say(BAD, `hooks point at a Node that no longer exists: ${agNode}`); fix('Reinstall the hooks with your current Node: npm run install-hooks'); }
+
+    const bins = agyBinaries();
+    if (!bins.length) say(' ', 'no agy / antigravity binary found on PATH');
+    for (const b of bins) say(' ', `${b.cmd}: ${b.version || 'version unknown'}  ${paint(2, b.bin)}`);
+
+    if (act.last.agy) {
+      say(OK, `last AGY event ${ago(now - act.last.agy.t)} (${act.last.agy.event}); ${act.count.agy || 0} in the last day`);
+    } else if (act.exists || fs.existsSync(HOOK_DEST)) {
+      say(WARN, 'AGY has not called the hook yet');
+      fix('Start a new AGY session after installing so it loads ~/.gemini/config/hooks.json.');
+    }
+  }
+
   // -------------------------------------------------------- test pet (opt-in)
   if (wantPet) {
     head('Test pet');
@@ -422,4 +502,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch((err) => { console.error(err); process.exit(1); });
-module.exports = { readCodexConfig, codexHookHash, ourHandlers, splitKey };
+module.exports = { readCodexConfig, codexHookHash, ourHandlers, ourAgyHandlers, splitKey };

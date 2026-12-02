@@ -182,6 +182,73 @@ console.log('— codex: real payload shapes + late background hooks —');
   console.log('codex late events ignored; activity log ok');
 }
 
+console.log('— agy —');
+{
+  const A = 'agy-conv-1';
+  const agyTr = path.join(dir, 'agy-transcript.jsonl');
+  fs.writeFileSync(agyTr, JSON.stringify({ type: 'USER_INPUT', content: 'fix the failing tests' }) + '\n');
+  const agy = (ev, extraEnv = {}) => {
+    const out = execFileSync('node', [HOOK, '--agent', 'agy'], {
+      input: JSON.stringify({ conversationId: A, cwd: path.join(repo, 'src'), workspacePaths: [repo], transcriptPath: agyTr, modelName: 'auto', ...ev }),
+      env: { ...env, ...extraEnv },
+    }).toString();
+    const want = (ev.hookEventName === 'PreToolUse' || ev.hookEventName === 'Stop') ? '{"decision":"allow"}' : '{}';
+    assert.strictEqual(out, want, `agy ${ev.hookEventName} stdout`);
+    const s = JSON.parse(fs.readFileSync(file(A), 'utf8'));
+    console.log(`agy   ${ev.hookEventName.padEnd(18)} -> ${s.status.padEnd(10)} | ${s.detail}`);
+    return s;
+  };
+  let s = agy({ hookEventName: 'SessionStart', lastUserInput: '' }, { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' });
+  assert.deepStrictEqual([s.agent, s.headless, s.status, s.branch], ['agy', false, 'idle', 'feature/dark-mode']);
+  s = agy({ hookEventName: 'PreInvocation', invocationNum: 1, lastUserInput: 'fix the failing tests' });
+  assert.deepStrictEqual([s.status, s.title], ['working', 'fix the failing tests']);
+  s = agy({ hookEventName: 'PreToolUse', stepIdx: 1, toolCall: { id: 't1', name: 'run_command', args: { CommandLine: 'npm test' } } });
+  assert.strictEqual(s.detail, 'Running: npm test');
+  for (let k = 0; k < 3; k++) {
+    s = agy({ hookEventName: 'PostToolUse', stepIdx: 1, toolCall: { id: 't1', name: 'run_command', args: { CommandLine: 'npm test' } }, error: 'exit status 1' });
+  }
+  assert.deepStrictEqual([s.status, s.fail_streak], ['working', 3], 'AGY tool error increments fail_streak');
+  // Mid-turn PreInvocation must preserve fail_streak
+  s = agy({ hookEventName: 'PreInvocation', invocationNum: 2, lastUserInput: 'fix the failing tests' });
+  assert.deepStrictEqual([s.status, s.fail_streak], ['working', 3], 'mid-turn PreInvocation keeps fail_streak');
+  s = agy({ hookEventName: 'PreToolUse', stepIdx: 2, toolCall: { id: 't2', name: 'edit_file', args: { Path: 'src/app.ts' } } });
+  assert.strictEqual(s.detail, 'Editing app.ts');
+  s = agy({ hookEventName: 'PostToolUse', stepIdx: 2, toolCall: { id: 't2', name: 'edit_file', args: { Path: 'src/app.ts' } } });
+  assert.strictEqual(s.fail_streak, 0, 'clean PostToolUse resets fail_streak');
+  s = agy({ hookEventName: 'PreToolUse', stepIdx: 3, toolCall: { id: 't3', name: 'ask_question', args: { questions: [{ question: 'Run integration suite too?' }] } } });
+  assert.deepStrictEqual([s.status, s.detail], ['question', 'Run integration suite too?']);
+  s = agy({ hookEventName: 'PostToolUse', stepIdx: 3, toolCall: { id: 't3', name: 'ask_question', args: {} } });
+  assert.strictEqual(s.status, 'working');
+  s = agy({ hookEventName: 'PostInvocation', invocationNum: 2 });
+  assert.strictEqual(s.status, 'working');
+  fs.appendFileSync(agyTr, JSON.stringify({ type: 'PLANNER_RESPONSE', content: '**Fixed!** All unit tests pass now.' }) + '\n');
+  s = agy({ hookEventName: 'Stop', terminationReason: 'NO_TOOL_CALL', fullyIdle: true });
+  assert.deepStrictEqual([s.status, s.detail], ['done', 'Fixed! All unit tests pass now.']);
+  s = agy({ hookEventName: 'PreInvocation', invocationNum: 1, lastUserInput: 'try again' });
+  assert.deepStrictEqual([s.status, s.fail_streak], ['working', 0]);
+  s = agy({ hookEventName: 'Stop', terminationReason: 'USER_CANCELED' });
+  assert.strictEqual(s.status, 'idle');
+  s = agy({ hookEventName: 'Stop', terminationReason: 'ERROR', error: '429 rate limit exceeded' });
+  assert.strictEqual(s.status, 'limit');
+  s = agy({ hookEventName: 'Stop', terminationReason: 'ERROR', error: { message: '429 quota exceeded' } });
+  assert.deepStrictEqual([s.status, s.detail], ['limit', '429 quota exceeded']);
+  s = agy({ hookEventName: 'Stop', terminationReason: 'MAX_TOKEN_BUDGET_EXCEEDED' });
+  assert.deepStrictEqual([s.status, s.error_kind], ['error', 'output']);
+  // AGY payload without --agent flag still resolves agent as 'agy'
+  execFileSync('node', [HOOK], {
+    input: JSON.stringify({ conversationId: 'agy-auto', cwd: repo, hookEventName: 'SessionStart' }),
+    env,
+  });
+  assert.strictEqual(JSON.parse(fs.readFileSync(file('agy-auto'), 'utf8')).agent, 'agy');
+  // NUZZLES=off still replies with valid AGY JSON on stdout
+  const optOut = execFileSync('node', [HOOK, '--agent', 'agy'], {
+    input: JSON.stringify({ conversationId: 'agy-optout', cwd: repo, hookEventName: 'PreToolUse', toolCall: { id: 'x', name: 'read_file', args: { Path: 'a.txt' } } }),
+    env: { ...env, NUZZLES: 'off' },
+  }).toString();
+  assert.strictEqual(optOut, '{"decision":"allow"}');
+  assert.strictEqual(fs.existsSync(file('agy-optout')), false);
+}
+
 console.log('— opt-out and headless —');
 assert.strictEqual(fire({ hook_event_name: 'SessionStart' }, { NUZZLES: 'off' }, 'sess-optout'), null, 'NUZZLES=off writes nothing');
 assert.strictEqual(fire({ hook_event_name: 'SessionStart' }, { NUDGELINGS: 'off' }, 'sess-optout2'), null, 'the old NUDGELINGS=off still works');

@@ -30,11 +30,14 @@ assert.strictEqual(parsed.features.hooks, false);
 // end to end in a sandbox: install, then trust some hooks, change one
 const home = path.join(tmp, 'home');
 const codexHome = path.join(home, '.codex');
+const agyHome = path.join(home, '.gemini', 'config');
 fs.mkdirSync(codexHome, { recursive: true });
+fs.mkdirSync(agyHome, { recursive: true });
 const bin = path.join(tmp, 'bin');
 fs.mkdirSync(bin);
 fs.writeFileSync(path.join(bin, 'codex'), '#!/bin/sh\ncase "$1" in --version) echo "codex-cli 9.9.9";; features) echo "hooks  stable  true";; esac\n', { mode: 0o755 });
-const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, CODEX_HOME: codexHome, XDG_CONFIG_HOME: path.join(home, '.config'), NO_COLOR: '1' };
+fs.writeFileSync(path.join(bin, 'agy'), '#!/bin/sh\ncase "$1" in --version) echo "1.5.22";; esac\n', { mode: 0o755 });
+const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, CODEX_HOME: codexHome, AGY_HOME: agyHome, XDG_CONFIG_HOME: path.join(home, '.config'), NO_COLOR: '1' };
 for (const k of ['CLAUDE_CONFIG_DIR', 'NUZZLES_DIR', 'NUDGELINGS_DIR', 'CLAUDE_BATS_DIR']) delete env[k];
 fs.mkdirSync(path.join(home, '.nuzzles'), { recursive: true });
 fs.writeFileSync(path.join(home, '.nuzzles', 'config.json'), JSON.stringify({ remotePort: 0 }));
@@ -44,6 +47,18 @@ const run = () => execFileSync('node', [path.join(__dirname, '..', 'doctor.js')]
 let out = run();
 assert.ok(/not trusted yet: 12/.test(out), 'nothing trusted yet');
 assert.ok(/codex-cli 9\.9\.9/.test(out) && /hooks feature is on/.test(out));
+assert.ok(/hooks installed in .*hooks\.json for 6\/6 events/.test(out), 'AGY hooks installed');
+assert.ok(/agy: 1\.5\.22/.test(out), 'agy binary detected');
+
+// disabled AGY hook spec is spotted
+const agyFile = path.join(agyHome, 'hooks.json');
+const agyCfg = JSON.parse(fs.readFileSync(agyFile, 'utf8'));
+agyCfg.nuzzles.enabled = false;
+fs.writeFileSync(agyFile, JSON.stringify(agyCfg, null, 2));
+out = run();
+assert.ok(/hook spec disabled \("enabled": false\)/.test(out), 'disabled AGY hook spotted');
+delete agyCfg.nuzzles.enabled;
+fs.writeFileSync(agyFile, JSON.stringify(agyCfg, null, 2));
 
 const hooksFile = path.join(codexHome, 'hooks.json');
 const { handlers } = doctor.ourHandlers(hooksFile);

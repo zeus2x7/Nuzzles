@@ -2,11 +2,11 @@
 
 *Little pets that nuzzle you when your coding agent needs you.*
 
-Nuzzles puts a small, always-on-top pet on your screen for every **Claude Code**
-and **Codex** session. Each pet shows what its session is doing right now:
-working, asking you a question, waiting for plan approval or permission, done,
-rate-limited, stuck on an error, or asleep. You can see at a glance which
-session needs you, without switching windows.
+Nuzzles puts a small, always-on-top pet on your screen for every **Claude Code**,
+**Codex** and **AGY (Antigravity)** session. Each pet shows what its session is
+doing right now: working, asking you a question, waiting for plan approval or
+permission, done, rate-limited, stuck on an error, or asleep. You can see at a
+glance which session needs you, without switching windows.
 
 <p align="center"><img src="docs/hero.gif" alt="Six pet cards, four of them in the zsh folder: a bat with a question, a Codex owl asking permission, a puppy that is done, a cat with three helpers, a ghost with a plan, and a bat asleep" width="860"></p>
 
@@ -25,6 +25,7 @@ session needs you, without switching windows.
 - [Sounds, reminders and Do not disturb](#sounds-reminders-and-do-not-disturb)
 - [Start at login](#start-at-login)
 - [Codex](#codex)
+- [AGY (Antigravity)](#agy-antigravity)
 - [Which sessions get a pet](#which-sessions-get-a-pet)
 - [Sessions on other machines (SSH)](#sessions-on-other-machines-ssh)
 - [Settings reference](#settings-reference)
@@ -43,8 +44,8 @@ session needs you, without switching windows.
 ## Features
 
 - **One pet per session**, for Claude Code (terminal, VS Code / JetBrains
-  extensions, desktop app) and Codex (CLI, IDE extension, app): anything that
-  runs their hooks.
+  extensions, desktop app), Codex (CLI, IDE extension, app) and AGY
+  (Antigravity CLI, IDE, Antigravity 2.0): anything that runs their hooks.
 - **Ten states** with their own animation, plus extra signals for helper
   agents, failing tool calls and long-running steps.
 - **Gets your attention when it matters.** A pet that needs you pulses and
@@ -53,8 +54,8 @@ session needs you, without switching windows.
 - **Tells sessions apart.** Each card shows the folder and the session's own
   name (`zsh · Add dark mode to settings`), the git branch, and your last
   message.
-- **Five pets**: bat, owl, cat, ghost and puppy. Choose one for Claude Code and
-  one for Codex.
+- **Five pets**: bat, owl, cat, ghost and puppy. Choose one for Claude Code,
+  one for Codex and one for AGY.
 - **Light and dark theme**, following your desktop's setting live, or fixed.
 - **Adjustable opacity** from the menu or with Ctrl + scroll, with pets turning
   solid again when you hover them or when they need you.
@@ -182,13 +183,15 @@ Pass these to `node install.js`, or after `--` with npm
 
 | Flag | Effect |
 |---|---|
-| *(none)* | Hooks for Claude Code, plus Codex if `~/.codex` exists, plus the login entry |
+| *(none)* | Hooks for Claude Code, plus Codex if `~/.codex` exists, plus AGY if `~/.gemini` exists, plus the login entry |
 | `--no-autostart` | Hooks only; no login entry |
 | `--codex` | Set up Codex even if `~/.codex` doesn't exist yet |
 | `--no-codex` | Skip Codex |
-| `--no-claude` | Codex only |
+| `--agy` | Set up AGY even if `~/.gemini` doesn't exist yet |
+| `--no-agy` | Skip AGY |
+| `--no-claude` | Skip Claude Code |
 | `--remote <url> --token <token>` | Relay-only install for a remote machine (no app, no login entry) |
-| `--uninstall` | Remove the hooks (Claude Code and Codex) and the login entry, backing up first |
+| `--uninstall` | Remove the hooks (Claude Code, Codex and AGY) and the login entry, backing up first |
 | `--status` | Show what's installed |
 | `--autostart-only` / `--no-autostart-only` | Only turn the login entry on or off |
 
@@ -435,6 +438,26 @@ usage-limit or login states, and a question Codex asks in plain text shows as
 Codex doesn't pass a command's exit code to hooks, so failing commands don't
 make a Codex pet look worried.
 
+## AGY (Antigravity)
+
+Google Antigravity (`agy` CLI, Antigravity IDE, Antigravity 2.0) uses
+`hooks.json` in `~/.gemini/config/` ([AGY hooks docs](https://antigravity.google/docs/hooks)).
+`npm run install-hooks` sets it up automatically when it finds `~/.gemini` (or
+`$AGY_HOME` / `$GEMINI_CONFIG_DIR`):
+
+- It adds a `"nuzzles"` entry with all 6 lifecycle hooks (`SessionStart`,
+  `PreInvocation`, `PostInvocation`, `PreToolUse`, `PostToolUse`, `Stop`) to
+  `~/.gemini/config/hooks.json`, backing it up first and keeping any other
+  hooks untouched. They run `nuzzles-hook.js` with `--agent agy`.
+- **What the pets see in AGY:** your prompts, file reads/edits/writes, shell
+  commands (`run_command`), searches, subagent launches (`invoke_subagent`),
+  questions (`ask_question`), failing tools (`fail_streak`), cancellations
+  (`USER_CANCELED` → idle), errors/rate limits, and the last reply from
+  `transcript.jsonl`.
+- **What they can't see:** AGY has no `PermissionRequest`, `PreCompact` or
+  `SubagentStop` hook events, so AGY pets don't show permission prompts,
+  compacting, or live helper counts.
+
 ## Which sessions get a pet
 
 - **Interactive sessions** always do: the terminal, IDE extensions, and the
@@ -492,7 +515,7 @@ the file by hand, do it while the app isn't running.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `pets` | `{"claude": "bat", "codex": "owl"}` | Pet for each tool: `bat`, `owl`, `cat`, `ghost`, `puppy` |
+| `pets` | `{"claude": "bat", "codex": "owl", "agy": "cat"}` | Pet for each tool: `bat`, `owl`, `cat`, `ghost`, `puppy` |
 | `theme` | `"system"` | `"system"` (follow the desktop), `"light"` or `"dark"` |
 | `opacity` | `1` | How solid the pets are, from `0.2` to `1` |
 | `solidOnHover` | `true` | Full opacity while the mouse is over a pet |
@@ -554,6 +577,8 @@ Example:
 | `NUZZLES_NODE` | app | Set by the launcher (the Node used for the login entry); you don't need to set it |
 | `CLAUDE_CONFIG_DIR` | installer, doctor | Where Claude Code keeps `settings.json` (default `~/.claude`) |
 | `CODEX_HOME` | installer, doctor | Where Codex keeps its config (default `~/.codex`) |
+| `AGY_HOME` | installer, doctor | Where AGY keeps global `hooks.json` (default `~/.gemini/config`) |
+| `GEMINI_CONFIG_DIR` | installer, doctor | Base Antigravity config folder (default `~/.gemini`) |
 | `XDG_CONFIG_HOME` | installer | Where the Linux login entry goes (default `~/.config`) |
 | `NO_COLOR` | doctor | Plain output without colours |
 
@@ -572,6 +597,7 @@ The old names `NUDGELINGS*` and `CLAUDE_BATS*` still work (e.g.
 | `~/.nuzzles/remote.json` | Remote machines only: relay URL and token (readable only by you) |
 | `~/.claude/settings.json` | Claude Code hooks are added here (backups: `settings.json.bak-nuzzles-<time>`) |
 | `~/.codex/hooks.json` | Codex hooks are added here (backups: `hooks.json.bak-nuzzles-<time>`) |
+| `~/.gemini/config/hooks.json` | AGY hooks are added here (backups: `hooks.json.bak-nuzzles-<time>`) |
 | login entry | See [Start at login](#start-at-login) |
 | `~/.config/Nuzzles` | Electron's own small cache (Linux; on macOS `~/Library/Application Support/Nuzzles`) |
 
