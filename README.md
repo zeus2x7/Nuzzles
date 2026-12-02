@@ -183,11 +183,11 @@ Pass these to `node install.js`, or after `--` with npm
 
 | Flag | Effect |
 |---|---|
-| *(none)* | Hooks for Claude Code, plus Codex if `~/.codex` exists, plus AGY if `~/.gemini` exists, plus the login entry |
+| *(none)* | Hooks for Claude Code, plus Codex if `~/.codex` exists, plus AGY if `~/.gemini/config` or `~/.gemini/antigravity` exists, plus the login entry |
 | `--no-autostart` | Hooks only; no login entry |
 | `--codex` | Set up Codex even if `~/.codex` doesn't exist yet |
 | `--no-codex` | Skip Codex |
-| `--agy` | Set up AGY even if `~/.gemini` doesn't exist yet |
+| `--agy` | Set up AGY even if it isn't found yet |
 | `--no-agy` | Skip AGY |
 | `--no-claude` | Skip Claude Code |
 | `--remote <url> --token <token>` | Relay-only install for a remote machine (no app, no login entry) |
@@ -426,7 +426,9 @@ Codex has its own hook system, close to Claude Code's
   `[features] hooks = false` in `config.toml`, the pets can't see Codex.
 
 **What the pets see in Codex:** your prompts, shell commands and `apply_patch`
-edits (e.g. `Editing parse.py`), approval prompts, helper agents, compaction,
+edits (e.g. `Editing parse.py`), approval prompts, questions Codex asks with
+its question tool (`request_user_input`, and the async version, which stays
+shown until you reply), helper agents, compaction,
 the end of each turn, and **Esc** (the pet goes back to idle right away). Codex
 runs hooks in the background, where they can finish out of order; the hook drops
 events that arrive after their turn or tool call is over, so a pet never jumps
@@ -442,8 +444,10 @@ make a Codex pet look worried.
 
 Google Antigravity (`agy` CLI, Antigravity IDE, Antigravity 2.0) uses
 `hooks.json` in `~/.gemini/config/` ([AGY hooks docs](https://antigravity.google/docs/hooks)).
-`npm run install-hooks` sets it up automatically when it finds `~/.gemini` (or
-`$AGY_HOME` / `$GEMINI_CONFIG_DIR`):
+`npm run install-hooks` sets it up automatically when it finds `~/.gemini/config`,
+`~/.gemini/antigravity` or `~/.gemini/antigravity-cli` (or `$AGY_HOME` /
+`$GEMINI_CONFIG_DIR`). A plain `~/.gemini` isn't enough, since Gemini CLI
+uses it too.
 
 - It adds a `"nuzzles"` entry with all 6 lifecycle hooks (`SessionStart`,
   `PreInvocation`, `PostInvocation`, `PreToolUse`, `PostToolUse`, `Stop`) to
@@ -478,6 +482,11 @@ Google Antigravity (`agy` CLI, Antigravity IDE, Antigravity 2.0) uses
   hook then writes nothing for that session.
 - **Old sessions:** a session silent for longer than `staleHours` (12) doesn't
   come back when the app starts.
+- **Codex in VS Code (or another editor)** runs every chat in one shared
+  `codex app-server` that keeps running after you close the chat and never says
+  the chat ended. So a finished or idle Codex chat from an editor flies home
+  after `editorChatIdleMinutes` (30) quiet minutes; it comes back with your next
+  message there. Closing the editor window sends it home right away.
 
 ## Sessions on other machines (SSH)
 
@@ -547,6 +556,7 @@ the file by hand, do it while the app isn't running.
 | `showHeadless` | `false` | Also show `claude -p`, Agent SDK and `codex exec` runs |
 | `ignore` | `[]` | Folder name fragments that never get a pet, e.g. `["/tmp/"]` |
 | `staleHours` | `12` | Don't bring back sessions silent for longer than this |
+| `editorChatIdleMinutes` | `30` | Send a finished/idle Codex chat from an editor home after this many quiet minutes (`0` = never) |
 
 **Remote sessions**
 

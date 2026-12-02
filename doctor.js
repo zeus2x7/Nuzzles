@@ -31,6 +31,8 @@ const CODEX_CONFIG = path.join(CODEX_DIR, 'config.toml');
 const GEMINI_DIR = process.env.GEMINI_CONFIG_DIR || path.join(HOME, '.gemini');
 const AGY_DIR = process.env.AGY_HOME || path.join(GEMINI_DIR, 'config');
 const AGY_HOOKS = path.join(AGY_DIR, 'hooks.json');
+// ~/.gemini is shared with Gemini CLI, so only AGY's own folders in it count.
+const agyFound = () => [AGY_DIR, path.join(GEMINI_DIR, 'antigravity'), path.join(GEMINI_DIR, 'antigravity-cli')].some(p => fs.existsSync(p));
 const MARKER = names.HOOK_FILE;
 const UPGRADE = 'Finish the upgrade to the new name: npm run install-hooks';
 const CLAUDE_EVENTS = 16;
@@ -443,9 +445,9 @@ async function main() {
 
   // -------------------------------------------------------------------- AGY
   head('AGY');
-  const agyPresent = fs.existsSync(AGY_HOOKS) || fs.existsSync(AGY_DIR) || fs.existsSync(GEMINI_DIR);
+  const agyPresent = fs.existsSync(AGY_HOOKS) || agyFound();
   if (!agyPresent) {
-    say(' ', `no ${GEMINI_DIR}, so AGY looks unused here (skipped)`);
+    say(' ', `no ${AGY_DIR}, so AGY looks unused here (skipped)`);
   } else {
     const ag = ourAgyHandlers(AGY_HOOKS);
     if (!ag.data && fs.existsSync(AGY_HOOKS)) { say(BAD, `${AGY_HOOKS} is not valid JSON`); fix(`Fix or remove ${AGY_HOOKS}, then: npm run install-hooks -- --agy`); }

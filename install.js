@@ -4,7 +4,8 @@
  *
  *   node install.js                         add the hooks + start the pets at login
  *                                           (Claude Code, plus Codex if ~/.codex exists,
- *                                            plus AGY if ~/.gemini exists)
+ *                                            plus AGY if ~/.gemini/config or
+ *                                            ~/.gemini/antigravity* exists)
  *   node install.js --no-autostart          hooks only
  *   node install.js --codex / --no-codex    force Codex hooks on / off
  *   node install.js --agy / --no-agy        force AGY hooks on / off
@@ -46,6 +47,8 @@ const CODEX_HOOKS = path.join(CODEX_DIR, 'hooks.json');
 const GEMINI_DIR = process.env.GEMINI_CONFIG_DIR || path.join(os.homedir(), '.gemini');
 const AGY_DIR = process.env.AGY_HOME || path.join(GEMINI_DIR, 'config');
 const AGY_HOOKS = path.join(AGY_DIR, 'hooks.json');
+// ~/.gemini is shared with Gemini CLI, so only AGY's own folders in it count.
+const agyFound = () => [AGY_DIR, path.join(GEMINI_DIR, 'antigravity'), path.join(GEMINI_DIR, 'antigravity-cli')].some(p => fs.existsSync(p));
 
 // Every event the pets care about. All run async (in the background) so they
 // never slow Claude down — except SessionEnd, which must finish before exit.
@@ -166,7 +169,7 @@ function writeJson(file, data) {
 
 function wantClaude() { return !flag('--no-claude'); }
 function wantCodex() { return !flag('--no-codex') && (flag('--codex') || fs.existsSync(CODEX_DIR)); }
-function wantAgy() { return !flag('--no-agy') && (flag('--agy') || fs.existsSync(AGY_DIR) || fs.existsSync(GEMINI_DIR)); }
+function wantAgy() { return !flag('--no-agy') && (flag('--agy') || agyFound()); }
 
 // Merge our handlers into a { hooks: {…} } file (Claude settings or Codex hooks.json).
 function addHooks(file, events, entryFor) {
@@ -458,7 +461,7 @@ function status() {
   console.log(`Codex hooks: ${cfound.length}/${CODEX_EVENTS.length} events${cmissing.length && cfound.length ? ` (missing: ${cmissing.join(', ')})` : ''}${cfound.length ? ' (trust them once with /hooks in Codex)' : fs.existsSync(CODEX_DIR) ? '' : ' (Codex not found)'}.`);
   const afound = countAgyOurs(AGY_HOOKS);
   const amissing = AGY_EVENTS.filter(e => !afound.includes(e));
-  console.log(`AGY hooks: ${afound.length}/${AGY_EVENTS.length} events${amissing.length && afound.length ? ` (missing: ${amissing.join(', ')})` : ''}${afound.length || fs.existsSync(AGY_DIR) || fs.existsSync(GEMINI_DIR) ? '' : ' (AGY not found)'}.`);
+  console.log(`AGY hooks: ${afound.length}/${AGY_EVENTS.length} events${amissing.length && afound.length ? ` (missing: ${amissing.join(', ')})` : ''}${afound.length || agyFound() ? '' : ' (AGY not found)'}.`);
   console.log(`Hook script present: ${fs.existsSync(HOOK_DEST) ? 'yes' : 'no'} (${HOOK_DEST})`);
   let n = 0;
   try { n = fs.readdirSync(path.join(BATS_DIR, 'sessions')).filter(f => f.endsWith('.json')).length; } catch (_) { /* none */ }

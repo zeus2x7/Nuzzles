@@ -55,6 +55,14 @@ const SHELL_TOOLS = new Set(['Bash', 'PowerShell', 'shell', 'local_shell', 'exec
 const AGENTS = new Set(['claude', 'codex', 'agy']);
 const JSON_REPLY_EVENTS = new Set(['Stop', 'SubagentStop', 'Interrupt']);
 const AGY_DECISION_EVENTS = new Set(['PreToolUse', 'Stop']);
+// Tools that stop and ask you something; the question is answered when the
+// tool returns. (Claude Code: AskUserQuestion, AGY: ask_question, Codex:
+// request_user_input.)
+const QUESTION_TOOLS = new Set(['AskUserQuestion', 'ask_question', 'request_user_input']);
+// Codex's request_user_input_async returns {"accepted":true} at once and the
+// answer arrives later as a new prompt, so its question stays open past
+// PostToolUse and Stop, until you reply (UserPromptSubmit) or press Esc.
+const ASYNC_QUESTION_TOOLS = new Set(['request_user_input_async']);
 
 function logError(err) {
   try {
@@ -308,6 +316,8 @@ function describeTool(name, input) {
       return 'Updating the to-do list';
     case 'AskUserQuestion':
     case 'ask_question':
+    case 'request_user_input':
+    case 'request_user_input_async':
       return 'Asking you something';
     case 'ExitPlanMode':
       return 'Presenting a plan';
@@ -334,7 +344,7 @@ function describePermission(name, input) {
 function describeQuestion(input) {
   const qs = (input && Array.isArray(input.questions)) ? input.questions : [];
   if (!qs.length) return 'Has a question for you';
-  const first = clip(qs[0].question || qs[0].header || 'A question', 260);
+  const first = clip(qs[0].question || qs[0].title || qs[0].header || 'A question', 260);
   return qs.length > 1 ? `${first} (+${qs.length - 1} more)` : first;
 }
 
@@ -507,10 +517,24 @@ function clearPendingWhere(state, pred) {
   }
 }
 
+// Clear everything that is waiting on you except Codex async questions, which
+// only your reply (UserPromptSubmit) or Esc (Interrupt) answers.
+function keepAsyncQuestions(state) {
+  state.pending = Object.fromEntries(Object.entries(state.pending || {}).filter(([, p]) => p && p.async));
+}
+
+// request_user_input_async answers {"accepted":true} (as text or an object);
+// only an explicit "accepted": false means no question was shown.
+function asyncAccepted(r) {
+  let v = r;
+  if (typeof v === 'string') { try { v = JSON.parse(v); } catch (_) { return true; } }
+  return !(v && typeof v === 'object' && v.accepted === false);
+}
+
 function resolveTool(state, ev) {
   const name = ev.tool_name || '';
   const exactKey = `perm:${name}:${hashInput(ev.tool_input)}`;
-  if (name === 'AskUserQuestion' || name === 'ask_question') clearPendingWhere(state, p => p.kind === 'question' && p.tool === name);
+  if (QUESTION_TOOLS.has(name)) clearPendingWhere(state, p => p.kind === 'question' && p.tool === name);
   else if (name === 'ExitPlanMode') clearPendingWhere(state, p => p.kind === 'plan');
   else if (state.pending[exactKey]) delete state.pending[exactKey];
   else {
@@ -624,8 +648,10 @@ function apply(state, ev, now, env = process.env) {
       break;
 
     case 'PreToolUse':
-      if (tool === 'AskUserQuestion' || tool === 'ask_question') {
+      if (QUESTION_TOOLS.has(tool)) {
         state.pending[`q:${tool}`] = { kind: 'question', tool, detail: describeQuestion(ev.tool_input), since: now };
+      } else if (ASYNC_QUESTION_TOOLS.has(tool)) {
+        state.pending[`q:${tool}`] = { kind: 'question', tool, detail: describeQuestion(ev.tool_input), since: now, async: true };
       } else if (tool === 'ExitPlanMode') {
         state.pending[`plan:${tool}`] = { kind: 'plan', tool, detail: describePlan(ev.tool_input), since: now };
       }
@@ -635,7 +661,7 @@ function apply(state, ev, now, env = process.env) {
       break;
 
     case 'PermissionRequest':
-      if (tool === 'AskUserQuestion' || tool === 'ask_question') {
+      if (QUESTION_TOOLS.has(tool)) {
         state.pending[`q:${tool}`] = state.pending[`q:${tool}`] ||
           { kind: 'question', tool, detail: describeQuestion(ev.tool_input), since: now };
       } else if (tool === 'ExitPlanMode') {
@@ -652,6 +678,13 @@ function apply(state, ev, now, env = process.env) {
     case 'PermissionDenied':
       resolveTool(state, ev);
       if (ev.tool_use_id) state.done_tools = remember(state.done_tools, ev.tool_use_id, 16);
+      // A Codex async question returns at once but is still unanswered. Its
+      // PreToolUse may land after this (background hooks race) and be dropped,
+      // so record the question here too.
+      if (name === 'PostToolUse' && ASYNC_QUESTION_TOOLS.has(tool) && asyncAccepted(ev.tool_response)) {
+        state.pending[`q:${tool}`] = state.pending[`q:${tool}`] ||
+          { kind: 'question', tool, detail: describeQuestion(ev.tool_input), since: now, async: true };
+      }
       if (state.phase !== 'compacting') state.phase = 'working';
       state.activity = 'Thinking…';
       if (!fromHelper) state.step_since = null;
@@ -671,7 +704,7 @@ function apply(state, ev, now, env = process.env) {
     case 'PostToolBatch':
       // Every call in the batch has resolved (approved, denied or answered),
       // so nothing from it can still be waiting on you.
-      state.pending = {};
+      keepAsyncQuestions(state);
       if (state.phase !== 'compacting') state.phase = 'working';
       break;
 
@@ -722,7 +755,8 @@ function apply(state, ev, now, env = process.env) {
     case 'Stop': {
       if (ev.turn_id) state.closed_turns = remember(state.closed_turns, ev.turn_id, 8);
       const tr = ev.terminationReason || '';
-      state.pending = {};
+      // (a Codex async question is still waiting for your reply after the turn ends)
+      keepAsyncQuestions(state);
       state.activity = '';
       state.step_since = null;
       if (tr === 'USER_CANCELED') {
@@ -905,7 +939,7 @@ function normalizeAgyEvent(ev) {
 // ------------------------------------------------------------------- main --
 
 async function handle(rawEv, env = process.env, agent = 'claude') {
-  const isAgy = agent === 'agy' || (rawEv && (rawEv.conversationId || rawEv.hookEventName));
+  const isAgy = agent === 'agy' || looksLikeAgy(rawEv);
   const resolvedAgent = isAgy && agent === 'claude' ? 'agy' : agent;
   const ev = isAgy ? normalizeAgyEvent(rawEv) : rawEv;
   if (!ev || !ev.session_id || !ev.hook_event_name) return;
@@ -926,9 +960,13 @@ async function handle(rawEv, env = process.env, agent = 'claude') {
       if (proc) {
         s.claude_pid = proc.pid;
         s.claude_pid_start = proc.start;
-        // `codex exec "…"` and `agy -p` / `agy --print` / `agy acp` are scripted runs, like `claude -p`
+        // `codex exec "…"` and `agy -p` / `--print` / `--prompt` are scripted runs, like `claude -p`
         if (s.agent === 'codex' && proc.args.slice(1).includes('exec')) s.headless = true;
-        if (s.agent === 'agy' && proc.args.slice(1).some(a => a === '-p' || a === '--print' || a === '--prompt' || a === 'acp')) s.headless = true;
+        if (s.agent === 'agy' && proc.args.slice(1).some(a => a === '-p' || a === '--print' || a === '--prompt')) s.headless = true;
+        // Codex in VS Code (and other editors) runs every chat in one long-lived
+        // `codex app-server` that outlives the chat and never sends SessionEnd,
+        // so the app can't use this process to tell when the chat was closed.
+        if (s.agent === 'codex' && proc.args.slice(1).includes('app-server')) s.shared_host = true;
       }
     }
     const next = apply(s, ev, now, env);
@@ -939,10 +977,17 @@ async function handle(rawEv, env = process.env, agent = 'claude') {
   if (state) await relay(state);
 }
 
+// AGY's PreToolUse requires a "decision", and "allow" only defers to the next
+// hook / AGY's own permission rules (it never auto-approves). For Stop, any
+// value but "continue" lets the agent stop. So when we couldn't read the event
+// (bad JSON, or the safety timer fired first), "allow" is the safe answer.
 function agyReply(ev) {
   const name = ev && (ev.hookEventName || ev.hook_event_name);
-  return AGY_DECISION_EVENTS.has(name) ? '{"decision":"allow"}' : '{}';
+  return !name || AGY_DECISION_EVENTS.has(name) ? '{"decision":"allow"}' : '{}';
 }
+
+// AGY payloads carry conversationId / hookEventName (Claude Code and Codex use snake_case).
+const looksLikeAgy = (ev) => !!(ev && typeof ev === 'object' && (ev.conversationId || ev.hookEventName));
 
 if (require.main === module) {
   let raw = '';
@@ -954,7 +999,7 @@ if (require.main === module) {
     if (replied) return;
     replied = true;
     if (agent === 'codex' && ev && JSON_REPLY_EVENTS.has(ev.hook_event_name)) process.stdout.write('{}');
-    else if (agent === 'agy') process.stdout.write(agyReply(ev));
+    else if (agent === 'agy' || (agent === 'claude' && looksLikeAgy(ev))) process.stdout.write(agyReply(ev));
   };
 
   // Hard safety net: whatever happens, get out of the agent's way.

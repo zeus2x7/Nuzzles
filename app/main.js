@@ -52,6 +52,7 @@ const DEFAULTS = {
   showHeadless: false,          // show `claude -p` / SDK / CI runs too
   ignore: [],                   // folder substrings to never show, e.g. ["/tmp/", "agent-fleet"]
   staleHours: 12,               // don't resurrect sessions silent for longer than this
+  editorChatIdleMinutes: 30,    // Codex chats in an editor never say they closed: send a finished/idle one home after N quiet minutes (0 = never)
   remotePort: 47474,            // 0 = don't accept relayed remote sessions
   remoteToken: '',              // generated on first run
   shortcut: 'CommandOrControl+Alt+B', // show/hide all bats
@@ -61,8 +62,17 @@ const OPACITY_PRESETS = [100, 90, 80, 70, 60, 50, 40, 30, 20];
 const MIN_OPACITY = 0.2;
 const PETS = { bat: 'Bat', owl: 'Owl', cat: 'Cat', ghost: 'Ghost', puppy: 'Puppy' };
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', agy: 'AGY' };
-const RESUME_CMDS = { claude: 'claude --resume', codex: 'codex resume', agy: 'agy --resume' };
+const RESUME_CMDS = { claude: 'claude --resume', codex: 'codex resume', agy: 'agy --conversation' };
 const agentOf = (s) => (s && AGENT_NAMES[s.agent] ? s.agent : 'claude');
+// Codex chats in VS Code and other editors share one `codex app-server` that
+// outlives them and never sends SessionEnd, so the dead-process check can't
+// see them close. A finished or idle one that has been quiet for a while is
+// treated as closed (it comes back with your next message there).
+function editorChatGone(s, now = Date.now()) {
+  const mins = Number(config.editorChatIdleMinutes);
+  return !!(s && s.shared_host) && mins > 0 && (s.status === 'done' || s.status === 'idle') &&
+    now - (s.updated || 0) > mins * 60000;
+}
 function petFor(agent) {
   const p = config.pets && config.pets[agent];
   return PETS[p] ? p : DEFAULTS.pets[agent];
@@ -459,6 +469,7 @@ function handleState(id, state) {
     // Left over from before a reboot, or its Claude Code process is gone: drop quietly.
     if (local && (state.updated || 0) < bootTime - 5000) { safeUnlink(file); seenMtime.delete(file); return; }
     if (local && silentFor > 10000 && !processAlive(state.claude_pid, state.claude_pid_start)) { safeUnlink(file); seenMtime.delete(file); return; }
+    if (local && editorChatGone(state)) { safeUnlink(file); seenMtime.delete(file); return; }
     if (silentFor > config.staleHours * 3600 * 1000) return;
 
     const heir = findHandoff(state);
@@ -535,6 +546,11 @@ function housekeeping() {
 
     // Linux: Claude Code process gone without a SessionEnd (killed terminal, crash)
     if (!s.remote && s.claude_pid && now - (s.updated || 0) > 10000 && !processAlive(s.claude_pid, s.claude_pid_start)) {
+      flyAway(b);
+      continue;
+    }
+    // Codex chat in an editor, finished and quiet for a while: most likely closed
+    if (!s.remote && editorChatGone(s, now)) {
       flyAway(b);
       continue;
     }

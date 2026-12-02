@@ -182,6 +182,52 @@ console.log('— codex: real payload shapes + late background hooks —');
   console.log('codex late events ignored; activity log ok');
 }
 
+console.log('— codex: questions (request_user_input, sync and async) —');
+{
+  const C = 'codex-thread-q';
+  const cx = (ev) => {
+    execFileSync('node', [HOOK, '--agent', 'codex'], { input: JSON.stringify({ session_id: C, cwd: repo, model: 'gpt-5-codex', ...ev }), env });
+    const s = JSON.parse(fs.readFileSync(file(C), 'utf8'));
+    console.log(`codex ${(ev.hook_event_name + ' ' + (ev.tool_name || '')).padEnd(40)} -> ${s.status.padEnd(10)} | ${s.detail}`);
+    return s;
+  };
+  cx({ hook_event_name: 'SessionStart', source: 'startup' });
+  // sync: blocks until you answer; PostToolUse carries the answers
+  let s = cx({ hook_event_name: 'UserPromptSubmit', turn_id: 'q1', prompt: 'plan the redesign' });
+  const syncQ = { questions: [{ header: 'Daily job', id: 'flagship', question: 'Which workflow should be the flagship?', options: [{ label: 'Papers', description: '' }] }] };
+  s = cx({ hook_event_name: 'PreToolUse', turn_id: 'q1', tool_name: 'request_user_input', tool_use_id: 'r1', tool_input: syncQ });
+  assert.deepStrictEqual([s.status, s.detail], ['question', 'Which workflow should be the flagship?'], 'Codex request_user_input is a question');
+  s = cx({ hook_event_name: 'PostToolUse', turn_id: 'q1', tool_name: 'request_user_input', tool_use_id: 'r1', tool_input: syncQ, tool_response: '{"answers":{"flagship":{"answers":["Papers"]}}}' });
+  assert.strictEqual(s.status, 'working', 'answered sync question clears');
+  s = cx({ hook_event_name: 'Stop', turn_id: 'q1', last_assistant_message: 'Plan ready.' });
+  assert.strictEqual(s.status, 'done');
+
+  // async: returns {"accepted":true} at once, then Codex sleeps or ends the
+  // turn; your answer comes back as the next prompt (shapes from a real rollout)
+  const asyncQ = { questions: [{ title: 'What is your favorite color?', options: ['Blue', 'Red'] }] };
+  s = cx({ hook_event_name: 'UserPromptSubmit', turn_id: 'q2', prompt: 'ask me something' });
+  s = cx({ hook_event_name: 'PreToolUse', turn_id: 'q2', tool_name: 'request_user_input_async', tool_use_id: 'r2', tool_input: asyncQ });
+  assert.deepStrictEqual([s.status, s.detail], ['question', 'What is your favorite color?']);
+  s = cx({ hook_event_name: 'PostToolUse', turn_id: 'q2', tool_name: 'request_user_input_async', tool_use_id: 'r2', tool_input: asyncQ, tool_response: '{"accepted":true}' });
+  assert.strictEqual(s.status, 'question', 'async question stays open after the tool returns');
+  s = cx({ hook_event_name: 'PreToolUse', turn_id: 'q2', tool_name: 'sleep', tool_use_id: 'r3', tool_input: { duration_ms: 60000 } });
+  assert.strictEqual(s.status, 'question', 'still waiting on you while Codex sleeps');
+  s = cx({ hook_event_name: 'Stop', turn_id: 'q2', last_assistant_message: 'Waiting for your answer.' });
+  assert.strictEqual(s.status, 'question', 'and after the turn ends');
+  s = cx({ hook_event_name: 'UserPromptSubmit', turn_id: 'q3', prompt: 'Blue' });
+  assert.strictEqual(s.status, 'working', 'your reply answers it');
+
+  // background hooks race: the PostToolUse lands first, its PreToolUse is dropped
+  s = cx({ hook_event_name: 'PostToolUse', turn_id: 'q3', tool_name: 'request_user_input_async', tool_use_id: 'r4', tool_input: asyncQ, tool_response: { accepted: true } });
+  s = cx({ hook_event_name: 'PreToolUse', turn_id: 'q3', tool_name: 'request_user_input_async', tool_use_id: 'r4', tool_input: asyncQ });
+  assert.deepStrictEqual([s.status, s.detail], ['question', 'What is your favorite color?'], 'async question shown even when hooks arrive out of order');
+  s = cx({ hook_event_name: 'Interrupt', turn_id: 'q3' });
+  assert.strictEqual(s.status, 'idle', 'Esc clears it');
+  s = cx({ hook_event_name: 'UserPromptSubmit', turn_id: 'q4', prompt: 'again' });
+  s = cx({ hook_event_name: 'PostToolUse', turn_id: 'q4', tool_name: 'request_user_input_async', tool_use_id: 'r5', tool_input: asyncQ, tool_response: '{"accepted":false}' });
+  assert.strictEqual(s.status, 'working', 'a rejected async question is not shown');
+}
+
 console.log('— agy —');
 {
   const A = 'agy-conv-1';
@@ -247,6 +293,15 @@ console.log('— agy —');
   }).toString();
   assert.strictEqual(optOut, '{"decision":"allow"}');
   assert.strictEqual(fs.existsSync(file('agy-optout')), false);
+  // unreadable input: PreToolUse needs a decision, and "allow" only defers to AGY's own rules
+  const bad = execFileSync('node', [HOOK, '--agent', 'agy'], { input: '{not json', env }).toString();
+  assert.strictEqual(bad, '{"decision":"allow"}', 'unreadable AGY event still gets a decision');
+  // an AGY payload without --agent agy still gets its JSON reply
+  const auto = execFileSync('node', [HOOK], {
+    input: JSON.stringify({ conversationId: 'agy-auto2', cwd: repo, hookEventName: 'PreToolUse', toolCall: { id: 'y', name: 'read_file', args: { Path: 'a.txt' } } }),
+    env,
+  }).toString();
+  assert.strictEqual(auto, '{"decision":"allow"}', 'auto-detected AGY event gets a reply');
 }
 
 console.log('— opt-out and headless —');
